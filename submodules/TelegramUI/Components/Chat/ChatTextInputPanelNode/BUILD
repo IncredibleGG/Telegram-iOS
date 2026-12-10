@@ -19,6 +19,7 @@ swift_library(
         "-warnings-as-errors",
     ],
     deps = [
+        "//submodules/TelegramUI/Components/AgentConnectScreen",
         "//submodules/Display",
         "//submodules/ItemListUI",  # LuminaGram: quick-reply picker/edit rows (utility bucket)
         "//submodules/AsyncDisplayKit",
@@ -41,9 +42,11 @@ swift_library(
         "//submodules/TextInputMenu",
         "//submodules/Pasteboard",
         "//submodules/ChatPresentationInterfaceState",
+        "//submodules/ChatInterfaceState:ChatInterfaceState",
         "//submodules/ManagedAnimationNode",
         "//submodules/TelegramUI/Components/EditableChatTextNode",
         "//submodules/TelegramUI/Components/EmojiTextAttachmentView",
+        "//submodules/TelegramUI/Components/AnimationCache",
         "//submodules/Components/LottieAnimationComponent",
         "//submodules/ComponentFlow",
         "//submodules/TelegramUI/Components/EmojiSuggestionsComponent",
@@ -61,6 +64,8 @@ swift_library(
         "//submodules/TelegramUI/Components/Chat/ChatInputPanelNode",
         "//submodules/TelegramUI/Components/Chat/ChatOverscrollIsland",
         "//submodules/TelegramNotices",
+        "//submodules/TelegramUI/Components/PremiumAlertController",
+        "//submodules/TelegramUI/Components/AlertComponent",
         "//submodules/AnimatedCountLabelNode",
         "//submodules/TelegramStringFormatting",
         "//submodules/TelegramUI/Components/TextNodeWithEntities",
@@ -80,6 +85,8 @@ swift_library(
         "//submodules/TelegramUI/Components/RasterizedCompositionComponent",
         "//submodules/TelegramUI/Components/StarsParticleEffect",
         "//submodules/TelegramUI/Components/Calls/VideoChatMicButtonComponent",
+        "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
+        "//submodules/AppBundle",
         "//submodules/TelegramUI/Components/RichTextEditor:RichTextEditorUIKit",
         "//submodules/TelegramUI/Components/RichTextEditor:RichTextEditorCore",
     ],
@@ -103,6 +110,8 @@ swift_library(
         "//submodules/TelegramPresentationData",
         "//submodules/Display",
         "//submodules/TelegramUI/Components/Chat/ChatTextInputActionButtonsNode",
+        "//submodules/LegacyComponents",
+        "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
     ],
 )
 

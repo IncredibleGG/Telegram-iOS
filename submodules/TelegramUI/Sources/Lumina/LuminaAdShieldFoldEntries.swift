@@ -50,14 +50,13 @@ private func luminaAdShieldEntryMessages(_ entry: ChatHistoryEntry) -> [Message]
     }
 }
 
-/// The test ChatHistoryListNode applies to a shown message before consuming its mention.
+/// The test ChatHistoryListNode applies to a shown message before consuming its mention. Upstream 13.5 dropped
+/// the .unseenPersonalMessage tag (unread counters moved into Postbox) and reads the attribute alone: an
+/// unconsumed, non-pending ConsumablePersonalMentionMessageAttribute, unless the content is still unconsumed.
 private func luminaAdShieldHasUnseenMention(_ message: Message) -> Bool {
-    if !message.tags.contains(.unseenPersonalMessage) {
-        return false
-    }
     var hasMention = false
     for attribute in message.attributes {
-        if let attribute = attribute as? ConsumablePersonalMentionMessageAttribute, !attribute.pending {
+        if let attribute = attribute as? ConsumablePersonalMentionMessageAttribute, !attribute.consumed, !attribute.pending {
             hasMention = true
         } else if let attribute = attribute as? ConsumableContentMessageAttribute, !attribute.consumed {
             return false

@@ -38,6 +38,7 @@ submodules/MediaPlayer/Sources/FFMpegMediaFrameSource.swift
 submodules/MediaPlayer/Sources/FFMpegMediaFrameSourceContext.swift
 submodules/MediaPlayer/Sources/MediaPlayer.swift
 submodules/MediaPlayer/Sources/MediaPlayerFramePreview.swift
+submodules/MediaPlayer/Sources/SoftwareVideoSource.swift
 submodules/MediaPlayer/Sources/TimeBasedVideoPreload.swift
 submodules/MediaPlayer/Sources/UniversalSoftwareVideoSource.swift
 submodules/PassportUI/Sources/LegacySecureIdAttachmentMenu.swift
@@ -46,8 +47,6 @@ submodules/PhotoResources/Sources/PassResources.swift
 submodules/PhotoResources/Sources/PhotoResources.swift
 submodules/PremiumUI/Sources/PremiumIntroScreen.swift
 submodules/SettingsUI/Sources/LuminaReverseVoice.swift
-submodules/ShareController/Sources/ShareController.swift
-submodules/ShareController/Sources/ShareControllerNode.swift
 submodules/ShareItems/Sources/ShareItems.swift
 submodules/StatisticsUI/Sources/ChannelStatsController.swift
 submodules/StickerResources/Sources/StickerResources.swift
@@ -61,8 +60,6 @@ submodules/TelegramUI/Components/Chat/ChatMessageBubbleItemNode/Sources/ChatMess
 submodules/TelegramUI/Components/Chat/ChatMessageFileBubbleContentNode/Sources/LuminaFileGuardHook.swift
 submodules/TelegramUI/Components/Chat/ChatRecentActionsController/Sources/ChatRecentActionsHistoryTransition.swift
 submodules/TelegramUI/Components/ChatEntityKeyboardInputNode/Sources/ChatEntityKeyboardInputNode.swift
-submodules/TelegramUI/Components/DebugCompanionScreen/Sources/CompanionCatalog.swift
-submodules/TelegramUI/Components/DebugCompanionScreen/Sources/DebugCompanionScreen.swift
 submodules/TelegramUI/Components/EmojiStatusComponent/Sources/EmojiStatusComponent.swift
 submodules/TelegramUI/Components/EmojiTextAttachmentView/Sources/EmojiTextAttachmentView.swift
 submodules/TelegramUI/Components/EntityKeyboard/Sources/EmojiPagerContentSignals.swift
