@@ -166,6 +166,10 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
     public var audioTranscriptionState: AudioTranscriptionButtonComponent.TranscriptionState = .collapsed
     public var audioTranscriptionText: TranscribedText?
     private var transcribeDisposable: Disposable?
+    /// LuminaGram: what our own voice-to-text is doing for this message (`LuminaTranscriptionJobs`).
+    private var luminaTranscriptionJob: LuminaTranscriptionJobs.State?
+    private var luminaTranscriptionMessageId: EngineMessage.Id?
+    private var luminaTranscriptionDisposable: Disposable?
     public var hasExpandedAudioTranscription: Bool {
         if case .expanded = audioTranscriptionState {
             return true
@@ -237,6 +241,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
         self.playerStatusDisposable.dispose()
         self.fetchedThumbnailDisposable.dispose()
         self.transcribeDisposable?.dispose()
+        self.luminaTranscriptionDisposable?.dispose()
     }
     
     override public func didLoad() {
@@ -640,7 +645,10 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             let result = ChatMessageInstantVideoItemLayoutResult(contentSize: contentSize, overflowLeft: 0.0, overflowRight: dateAndStatusOverflow ? 0.0 : (max(0.0, floorToScreenPixels(videoFrame.midX) + 55.0 + dateAndStatusSize.width - videoFrame.width)))
             
             var updatedAudioTranscriptionState: AudioTranscriptionButtonComponent.TranscriptionState?
-            let transcribedText = transcribedText(message: EngineMessage(item.message))
+            // LuminaGram: the beginning of an official transcription, or why there was none, counts as no text: the button
+            // makes a new one.
+            let transcribedText = transcribedText(message: EngineMessage(item.message)).flatMap { $0.isFinished ? $0 : nil }
+            let luminaTranscribes = item.controllerInteraction.requestLocalVoiceTranscription != nil
             
             switch audioTranscriptionState {
             case .inProgress:
@@ -657,7 +665,8 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             }
             
             let currentTime = Int32(Date().timeIntervalSince1970)
-            if LocalMessageTranscription.isLockedByTrialCooldown(context: item.context, message: EngineMessage(item.message), hasText: transcribedText != nil, cooldownUntil: item.associatedData.audioTranscriptionTrial.cooldownUntilTime, now: currentTime) {
+            // LuminaGram: ours has no trial, so it is never locked.
+            if !luminaTranscribes, LocalMessageTranscription.isLockedByTrialCooldown(context: item.context, message: EngineMessage(item.message), hasText: transcribedText != nil, cooldownUntil: item.associatedData.audioTranscriptionTrial.cooldownUntilTime, now: currentTime) {
                 updatedAudioTranscriptionState = .locked
             }
             
@@ -669,6 +678,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             return (result, { [weak self] layoutData, animation in
                 if let strongSelf = self {
                     strongSelf.item = item
+                    strongSelf.observeLuminaTranscription(context: item.context, messageId: item.message.id)
                     strongSelf.videoFrame = displayVideoFrame
                     strongSelf.appliedForwardInfo = ChatMessageAppliedForwardInfo(messageId: item.message.id, source: forwardSource, authorSignature: forwardAuthorSignature)
                     strongSelf.viewOnceIconImage = viewOnceIconImage
@@ -891,6 +901,10 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
                                 displayTranscribe = false
                             }
                         }
+                        // LuminaGram: in place of the rule above, as on voice messages: wherever the chat offers our own
+                        // voice-to-text, with and without Premium, in secret chats too; elsewhere only to open a text
+                        // that is there.
+                        displayTranscribe = (luminaTranscribes || transcribedText != nil) && !Namespaces.Message.allNonRegular.contains(item.message.id.namespace)
                     }
                     
                     if displayTranscribe, let transcribeButtonBlurColor {
@@ -1924,7 +1938,68 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
         return true
     }
 
+    /// LuminaGram: the button turns while our own voice-to-text works on this message, whoever asked for it, and stops
+    /// when that ends, whatever came of it.
+    private func observeLuminaTranscription(context: AccountContext, messageId: EngineMessage.Id) {
+        guard self.luminaTranscriptionMessageId != messageId else {
+            return
+        }
+        self.luminaTranscriptionMessageId = messageId
+        self.luminaTranscriptionJob = nil
+        self.luminaTranscriptionDisposable?.dispose()
+        self.luminaTranscriptionDisposable = (LuminaTranscriptionJobs.shared.state(accountPeerId: context.account.peerId, messageId: messageId)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] job in
+            guard let self, self.luminaTranscriptionJob != job else {
+                return
+            }
+            self.luminaTranscriptionJob = job
+            switch job {
+            case .working, .downloading:
+                if case .collapsed = self.audioTranscriptionState {
+                    self.audioTranscriptionState = .inProgress
+                }
+            case .delivered:
+                break
+            case nil:
+                if case .inProgress = self.audioTranscriptionState {
+                    self.audioTranscriptionState = .collapsed
+                }
+            }
+            // Not at once: the first value comes inside a layout pass.
+            Queue.mainQueue().justDispatch { [weak self] in
+                self?.requestUpdateLayout(true)
+            }
+        })
+    }
+
+    /// LuminaGram: our own voice-to-text in place of the official path below, as in `ChatMessageInteractiveFileNode`: a
+    /// text that is there opens (and closes), for the others the chat is asked.
+    private func luminaTranscribe(item: ChatMessageBubbleContentItem) -> Bool {
+        if case .expanded = self.audioTranscriptionState {
+            self.audioTranscriptionState = .collapsed
+            self.isWaitingForCollapse = true
+            self.requestUpdateLayout(true)
+            self.updateTranscriptionExpanded?(self.audioTranscriptionState)
+        } else if let text = transcribedText(message: EngineMessage(item.message)), text.isFinished {
+            // The layout opens it.
+            self.audioTranscriptionState = .inProgress
+            self.requestUpdateLayout(true)
+            self.updateTranscriptionExpanded?(self.audioTranscriptionState)
+        } else if let request = item.controllerInteraction.requestLocalVoiceTranscription {
+            // From here on the button follows the job (`observeLuminaTranscription`).
+            request(EngineMessage(item.message))
+        } else {
+            return false
+        }
+        return true
+    }
+
     private func transcribe() {
+        // LuminaGram: our own voice-to-text takes every tap; what follows is the official path, kept as it is upstream.
+        if let item = self.item, self.luminaTranscribe(item: item) {
+            return
+        }
+        
         guard let item = self.item, LocalMessageTranscription.isTranscribable(item.message.id) else {
             return
         }

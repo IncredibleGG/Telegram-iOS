@@ -3511,6 +3511,8 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
             var peerIdsWithRefreshStories: [PeerId] = []
             var visibleBusinessBotMessageId: EngineMessage.Id?
             var visibleGuestChatMessageId: EngineMessage.Id?
+            // LuminaGram: "Auto-transcribe in translated chats".
+            let transcribesAutomatically = translateToLanguage != nil && LuminaSettingsCache.settings.sttAutoPipeline
             
             if indexRange.0 <= indexRange.1 {
                 for i in (indexRange.0 ... indexRange.1) {
@@ -3518,6 +3520,10 @@ public final class ChatHistoryListNodeImpl: ASDisplayNode, ChatHistoryNode, Chat
                     
                     switch historyView.filteredEntries[i] {
                     case let .MessageEntry(message, _, _, _, _, _):
+                        if transcribesAutomatically {
+                            LuminaVoiceTranscription.transcribeAutomatically(context: self.context, message: message)
+                        }
+                        
                         if let author = message.author as? TelegramUser {
                             peerIdsWithRefreshStories.append(author.id)
                         }

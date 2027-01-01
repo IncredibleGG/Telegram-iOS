@@ -296,7 +296,9 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
     public let editMessageMedia: (EngineMessage.Id, Bool) -> Void
     public let copyText: (String) -> Void
     public let displayUndo: (UndoOverlayContent) -> Void
-    public let requestLocalVoiceTranscription: (EngineMessage) -> Void // LuminaGram: free on-device voice-to-text hook
+    /// LuminaGram: our own voice-to-text, on the device and free (`LuminaVoiceTranscription`), for a voice or round video
+    /// message. Nil where the text could not be shown: the button isn't offered there.
+    public let requestLocalVoiceTranscription: ((EngineMessage) -> Void)?
     public let isAnimatingMessage: (UInt32) -> Bool
     public let getMessageTransitionNode: () -> ChatMessageTransitionProtocol?
     public let updateChoosingSticker: (Bool) -> Void
@@ -508,7 +510,7 @@ public final class ChatControllerInteraction: ChatControllerInteractionProtocol 
         editMessageMedia: @escaping (EngineMessage.Id, Bool) -> Void,
         copyText: @escaping (String) -> Void,
         displayUndo: @escaping (UndoOverlayContent) -> Void,
-        requestLocalVoiceTranscription: @escaping (EngineMessage) -> Void = { _ in },
+        requestLocalVoiceTranscription: ((EngineMessage) -> Void)? = nil,
         isAnimatingMessage: @escaping (UInt32) -> Bool,
         getMessageTransitionNode: @escaping () -> ChatMessageTransitionProtocol?,
         updateChoosingSticker: @escaping (Bool) -> Void,

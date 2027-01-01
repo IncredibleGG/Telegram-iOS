@@ -5116,11 +5116,9 @@ public final class ChatControllerImpl: TelegramBaseController, ChatController, G
             guard let strongSelf = self else {
                 return
             }
-            // LuminaGram: free, on-device voice-to-text (Apple Speech) + auto-translate, invoked
-            // from the Swiftgram-style transcribe button via the ChatControllerInteraction hook.
-            LuminaVoiceTranscription.transcribe(context: strongSelf.context, message: message._asMessage(), displayUndo: { [weak strongSelf] content in
-                strongSelf?.controllerInteraction?.displayUndo(content)
-            })
+            // LuminaGram: free, on-device voice-to-text + auto-translate, for the transcribe button on voice and round
+            // video messages and for "Transcribe" in their menu.
+            LuminaVoiceTranscription.transcribe(context: strongSelf.context, message: message._asMessage(), controller: strongSelf)
         }, isAnimatingMessage: { [weak self] stableId in
             guard let strongSelf = self else {
                 return false

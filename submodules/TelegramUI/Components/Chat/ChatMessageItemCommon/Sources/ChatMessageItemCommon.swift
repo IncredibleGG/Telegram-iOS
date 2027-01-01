@@ -208,6 +208,18 @@ public enum TranscribedText: Equatable {
     case error(AudioTranscriptionMessageAttribute.TranscriptionError)
 }
 
+// LuminaGram
+public extension TranscribedText {
+    /// A whole transcript: not the beginning of one, nor the reason there is none.
+    var isFinished: Bool {
+        if case let .success(_, isPending) = self {
+            return !isPending
+        } else {
+            return false
+        }
+    }
+}
+
 public func transcribedText(message: EngineMessage) -> TranscribedText? {
     for attribute in message.attributes {
         if let attribute = attribute as? AudioTranscriptionMessageAttribute {

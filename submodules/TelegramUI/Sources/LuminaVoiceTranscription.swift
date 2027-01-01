@@ -1,113 +1,100 @@
 import Foundation
-import Speech
-import AVFoundation
+import Display
 import Postbox
 import SwiftSignalKit
 import TelegramCore
 import TelegramUIPreferences
 import TelegramPresentationData
 import AccountContext
-import UndoUI
 import TranslateUI
 import NaturalLanguage
-// LuminaOpusPCM (the OGG/Opus decode helper reused below) lives in SettingsUI, alongside the
-// rest of the reverse-voice pipeline that also needs it - see LuminaReverseVoice.swift's file
-// header for why. TelegramUI already depends on SettingsUI, so this is a same-direction import.
-import SettingsUI
+import ChatInputDictationEngine
+import ChatMessageLocalTranscription
 
-// LuminaGram: voice-to-text. Transcribes a received voice note / round-video ENTIRELY ON DEVICE
-// using Apple's Speech framework, and displays the result through Telegram's OWN existing
-// transcription UI (the same AudioTranscriptionMessageAttribute that ChatMessageInteractiveFileNode
-// / ChatMessageInteractiveInstantVideoNode already know how to render) - by writing the attribute
-// directly into the local Postbox, the SAME way TelegramCore's _internal_transcribeAudio does
-// (see TelegramCore/Sources/TelegramEngine/Messages/Transcription.swift) MINUS the
-// `messages.transcribeAudio` server RPC that function issues. No server call is made, so this
-// never touches Telegram's premium transcription trial/quota.
-//
-// CRITICAL ToS/privacy requirement (see IOS-PORT-PLAN.md "Voice & Media" + risk #4): this MUST
-// stay on-device. SFSpeechRecognizer.supportsOnDeviceRecognition is checked and recognition is
-// hard-gated with requiresOnDeviceRecognition = true; if on-device recognition is unavailable for
-// the resolved locale we bail out with an error rather than silently letting iOS route the audio
-// to Apple's servers.
-//
-// Scope note: this targets SFSpeechRecognizer (iOS 13+), which is correct and available on every
-// OS version this app supports. The roadmap also mentions iOS 26's newer SpeechAnalyzer /
-// SpeechTranscriber API as a possible upgrade path; that API was intentionally NOT adopted here -
-// it is very new, its exact Swift signatures could not be verified against real SDK headers from
-// this sandbox, and a wrong guess would risk breaking compilation for every OS version rather than
-// just failing to upgrade gracefully. SFSpeechRecognizer already works fine on iOS 26.
+// LuminaGram: voice-to-text. Writes what is said in a voice or round video message ENTIRELY ON THE DEVICE, and shows
+// it through Telegram's OWN transcription UI (the AudioTranscriptionMessageAttribute that
+// ChatMessageInteractiveFileNode / ChatMessageInteractiveInstantVideoNode already render), stored in the local Postbox
+// the SAME way the official on-device transcription stores its own (storeLocallyTranscribedAudio). There is no
+// `messages.transcribeAudio` RPC, so this never touches Telegram's premium trial or quota, and the sound never leaves
+// the device, whichever engine is chosen (`LuminaSettings.sttEngine`):
+//  - TinyASR, the default: the library the official client ships for its on-device speech to text, with the same models
+//    from our own mirror (LuminaSpeechEngine), so it works without the server's list of models, the `speech_to_text`
+//    app config and its killswitch. It hears by itself which language is spoken.
+//  - Apple Speech, as before (LuminaAppleSpeech).
+// The way from the tap to the text is in LuminaTranscriber. Here is what goes with it: which messages, what their
+// author writes in, how the text is stored, and its translation.
 public enum LuminaVoiceTranscription {
-    public enum FailureReason {
-        case noAudio
-        case authorizationDenied
-        case onDeviceUnavailable
-        case decodeFailed
-        case emptyResult
-        case recognitionFailed
-    }
+    /// "Auto-transcribe" leaves longer messages to a tap.
+    private static let longestAutomatic = 600.0
 
-    /// True when `message` carries a voice note or round-video that this feature can act on.
+    /// True when `message` carries a voice note or round video that this feature can act on. Not one that is there to
+    /// be played once: its text would stay.
     public static func isApplicable(to message: Message) -> Bool {
-        return voiceFile(in: message) != nil
+        return voiceFile(in: message) != nil && message.minAutoremoveOrClearTimeout != viewOnceTimeout
     }
 
-    /// Entry point wired from the voice-message context menu. `displayUndo` is expected to be
-    /// `ChatControllerInteraction.displayUndo` - the same bulletin surface Translate/Speak and
-    /// every other context-menu action already use for feedback.
-    public static func transcribe(context: AccountContext, message: Message, displayUndo: @escaping (UndoOverlayContent) -> Void) {
-        guard let file = voiceFile(in: message) else {
+    /// Entry point of the button on the message and of its context menu, through
+    /// `ChatControllerInteraction.requestLocalVoiceTranscription`. `controller`: the chat, where what has to be asked or
+    /// said about it is shown.
+    public static func transcribe(context: AccountContext, message: Message, controller: ViewController) {
+        guard let file = voiceFile(in: message), isApplicable(to: message) else {
             return
         }
-        guard let path = context.engine.resources.completedResourcePath(id: EngineMediaResource.Id(file.resource.id), pathExtension: "ogg"), !path.isEmpty else {
-            presentError(.noAudio, displayUndo: displayUndo)
+        LuminaTranscriber.shared.transcribe(context: context, message: EngineMessage(message), file: file, controller: controller)
+    }
+
+    /// "Auto-transcribe in translated chats": `message` is on the screen of a chat that has translation on. Nothing is
+    /// asked, downloaded or said for it: where a speech model is missing, it waits for a tap.
+    public static func transcribeAutomatically(context: AccountContext, message: Message) {
+        guard let file = voiceFile(in: message), file.isVoice, isApplicable(to: message) else {
             return
         }
+        guard message.id.namespace == Namespaces.Message.Cloud, message.effectivelyIncoming(context.account.peerId) else {
+            return
+        }
+        guard !message.attributes.contains(where: { $0 is AudioTranscriptionMessageAttribute }) else {
+            return
+        }
+        guard (LuminaMessageAudio.duration(of: file) ?? 0.0) <= longestAutomatic else {
+            return
+        }
+        LuminaTranscriber.shared.transcribeAutomatically(context: context, message: EngineMessage(message), file: file)
+    }
 
-        presentInfo(LuminaL10n.tr("Transcribing…"), displayUndo: displayUndo)
-
-        SFSpeechRecognizer.requestAuthorization { status in
-            DispatchQueue.main.async {
-                guard status == .authorized else {
-                    presentError(.authorizationDenied, displayUndo: displayUndo)
-                    return
-                }
-                resolveSpeechLanguage(context: context, message: message) { langHint in
-                    runRecognition(context: context, message: message, path: path, langHint: langHint, displayUndo: displayUndo)
-                }
+    private static func voiceFile(in message: Message) -> TelegramMediaFile? {
+        for media in message.media {
+            if let file = media as? TelegramMediaFile, file.isVoice || file.isInstantVideo {
+                return file
             }
         }
+        return nil
     }
 
-    // MARK: - Recognition
+    // MARK: - Languages
 
-    private final class DeliveryGuard {
-        var delivered = false
+    /// The app's own language, as a code: "zh-hant", "en".
+    static func interfaceLanguage(context: AccountContext) -> String {
+        let code = context.sharedContext.currentPresentationData.with { $0 }.strings.baseLanguageCode
+        return code.hasSuffix("-raw") ? String(code.dropLast(4)) : code
     }
 
-    // LuminaGram: work out which language the voice note is actually in, so the recogniser can be
-    // pinned to it (see runRecognition). The audio carries no language until it is transcribed, so
-    // we read the language of the surrounding TEXT - first the voice author's own recent messages
-    // (what he actually speaks), then anyone's - and recognise it with NLLanguageRecognizer (the
-    // same detector chat translation uses). Fall back to the app UI language, never the device
-    // locale (which was the bug: an English device transcribed a Chinese note as English garbage).
-    private static func resolveSpeechLanguage(context: AccountContext, message: Message, completion: @escaping (String?) -> Void) {
-        let presentationData = context.sharedContext.currentPresentationData.with { $0 }
-        var appLang = presentationData.strings.baseLanguageCode
-        if appLang.hasSuffix("-raw") {
-            appLang = String(appLang.dropLast(4))
-        }
-        let fallback: String? = appLang.isEmpty ? nil : appLang
+    // LuminaGram: the language the voice's author WRITES in, a hint at the one he speaks - read from his own recent
+    // messages in this chat and recognised with NLLanguageRecognizer (the same detector chat translation uses); nil when
+    // that isn't clear. Never the device's locale (which was the bug: an English device transcribed a Chinese note as
+    // English garbage). `includingOthers`: when his own don't say, those of the others on the same side of the chat.
+    static func writtenLanguage(context: AccountContext, message: Message, includingOthers: Bool) -> Signal<String?, NoError> {
         let accountPeerId = context.account.peerId
         let voiceAuthorId = message.author?.id
         let voiceIncoming = message.effectivelyIncoming(accountPeerId)
-        let _ = (context.account.viewTracker.aroundMessageHistoryViewForLocation(
+        return context.account.viewTracker.aroundMessageHistoryViewForLocation(
             .peer(peerId: message.id.peerId, threadId: nil),
             index: .upperBound,
             anchorIndex: .upperBound,
             count: 40,
             fixedCombinedReadStates: nil)
         |> take(1)
-        |> deliverOnMainQueue).start(next: { view, _, _ in
+        |> deliverOnMainQueue
+        |> map { view, _, _ -> String? in
             let messages = view.entries.map(\.message)
             // pass 0 (authorOnly): the voice author's own recent messages - the strongest signal.
             // pass 1: others on the SAME side of the chat only (never the opposite side), so a
@@ -151,92 +138,21 @@ public enum LuminaVoiceTranscription {
                 }
                 return nil
             }
-            let detected = detect(true) ?? detect(false)
-            completion(detected ?? fallback)
-        })
-    }
-
-    private static func runRecognition(context: AccountContext, message: Message, path: String, langHint: String?, displayUndo: @escaping (UndoOverlayContent) -> Void) {
-        guard let pcm = LuminaOpusPCM.decodeToPCM16Mono48k(path: path), !pcm.isEmpty else {
-            presentError(.decodeFailed, displayUndo: displayUndo)
-            return
-        }
-
-        // LuminaGram: recognise in the detected spoken language; the device recogniser is only a
-        // last resort. SFSpeechRecognizer accepts the bare/script codes NLLanguageRecognizer emits
-        // ("zh-Hans" -> zh-CN), verified against supportedLocales.
-        let recognizer: SFSpeechRecognizer?
-        if let langHint, !langHint.isEmpty, let pinned = SFSpeechRecognizer(locale: Locale(identifier: langHint)) {
-            recognizer = pinned
-        } else {
-            recognizer = SFSpeechRecognizer(locale: Locale.autoupdatingCurrent) ?? SFSpeechRecognizer()
-        }
-        guard let recognizer, recognizer.isAvailable else {
-            presentError(.recognitionFailed, displayUndo: displayUndo)
-            return
-        }
-        // CRITICAL: never fall back to server-side recognition - see file header.
-        guard recognizer.supportsOnDeviceRecognition else {
-            presentError(.onDeviceUnavailable, displayUndo: displayUndo)
-            return
-        }
-
-        guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48000, channels: 1, interleaved: true),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(pcm.count)),
-              let channelData = buffer.int16ChannelData else {
-            presentError(.decodeFailed, displayUndo: displayUndo)
-            return
-        }
-        buffer.frameLength = AVAudioFrameCount(pcm.count)
-        pcm.withUnsafeBufferPointer { src in
-            if let base = src.baseAddress {
-                channelData[0].update(from: base, count: pcm.count)
-            }
-        }
-
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        request.shouldReportPartialResults = false
-        request.requiresOnDeviceRecognition = true
-        if #available(iOS 16.0, *) {
-            request.addsPunctuation = true
-        }
-        request.append(buffer)
-        request.endAudio()
-
-        let guardBox = DeliveryGuard()
-        recognizer.recognitionTask(with: request) { result, error in
-            if let result, result.isFinal {
-                if guardBox.delivered {
-                    return
-                }
-                guardBox.delivered = true
-                let text = result.bestTranscription.formattedString
-                DispatchQueue.main.async {
-                    deliver(context: context, message: message, transcript: text, displayUndo: displayUndo)
-                }
-            } else if let error {
-                if guardBox.delivered {
-                    return
-                }
-                guardBox.delivered = true
-                _ = error
-                DispatchQueue.main.async {
-                    presentError(.recognitionFailed, displayUndo: displayUndo)
-                }
-            }
+            return detect(true) ?? (includingOthers ? detect(false) : nil)
         }
     }
 
     // MARK: - Delivery (local-only, no server RPC)
 
-    private static func deliver(context: AccountContext, message: Message, transcript: String, displayUndo: @escaping (UndoOverlayContent) -> Void) {
-        let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            presentError(.emptyResult, displayUndo: displayUndo)
+    /// Stores what was written for `message`, and then its translation where the settings ask for one. `words`: with
+    /// their times, if the engine says them. `language`: the code of the one it is in, if that is known.
+    static func deliver(context: AccountContext, message: Message, engine: LuminaSttEngine, text: String, words: [TinyASRWord], language: String?) {
+        store(context: context, messageId: message.id, transcript: LuminaTranscript(engine: engine.rawValue, hasTranslation: false), text: text, words: words, inPlaceOf: nil)
+
+        // LuminaGram: what is said in a secret chat is never sent anywhere by itself.
+        guard message.id.peerId.namespace != Namespaces.Peer.SecretChat else {
             return
         }
-
-        writeTranscript(context: context, messageId: message.id, text: trimmed)
 
         // LuminaGram: the transcript's auto-translate is an automatic flow - never send a
         // transcript from Saved Messages, 777000 / verification codes or an official Telegram
@@ -258,6 +174,10 @@ public enum LuminaVoiceTranscription {
                 guard let targetLang, !targetLang.isEmpty else {
                     return
                 }
+                // LuminaGram: it was heard in the language it would be translated to.
+                if let language, normalizeTranslationLanguage(language) == targetLang {
+                    return
+                }
                 // LuminaGram: translate the transcript through the FREE engine registry
                 // (default google_web, keyless) — the stock context.engine.messages.translate hits
                 // the premium messages.translateText RPC and returns .premiumRequired for free users,
@@ -268,19 +188,19 @@ public enum LuminaVoiceTranscription {
                 // being re-driven by chatTranslationState and retried on the next emission; deliver()
                 // fires once, so without a retry a single blip is a permanent, visible miss for that
                 // transcript. Retry a few times with backoff, treating an empty body as retryable.
-                let _ = (translateTranscriptWithRetry(text: trimmed, toLang: targetLang, peerId: peerId, context: context, attemptsLeft: 3)
+                let _ = (translateTranscriptWithRetry(text: text, toLang: targetLang, peerId: peerId, context: context, attemptsLeft: 3)
                 |> deliverOnMainQueue).start(next: { translated in
                     guard let translated else {
                         return
                     }
                     let translatedTrimmed = translated.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !translatedTrimmed.isEmpty, translatedTrimmed.caseInsensitiveCompare(trimmed) != .orderedSame else {
+                    guard !translatedTrimmed.isEmpty, translatedTrimmed.caseInsensitiveCompare(text) != .orderedSame else {
                         return
                     }
                     // Same two-segment-in-one-string shape as the Android port (LuminaVoiceToText):
                     // the transcription slot is a plain String, so a styled sub-line can't survive
                     // persistence - a blank line separates transcript from translation instead.
-                    writeTranscript(context: context, messageId: message.id, text: trimmed + "\n\n" + translatedTrimmed)
+                    store(context: context, messageId: message.id, transcript: LuminaTranscript(engine: engine.rawValue, hasTranslation: true), text: text + "\n\n" + translatedTrimmed, words: nil, inPlaceOf: text)
                 })
             })
         })
@@ -319,12 +239,21 @@ public enum LuminaVoiceTranscription {
         }
     }
 
-    private static func writeTranscript(context: AccountContext, messageId: MessageId, text: String) {
+    /// Everything at once, so the message is laid out once. The transcription's id is 0, which says that no server knows
+    /// it (`storeLocallyTranscribedAudio`): there is nothing to rate. `inPlaceOf`: only if that is still the message's
+    /// text, which may have been made anew in the meantime. `words`: see `LuminaTranscript.stored`.
+    private static func store(context: AccountContext, messageId: MessageId, transcript: LuminaTranscript, text: String, words: [TinyASRWord]?, inPlaceOf previousText: String?) {
         let _ = context.account.postbox.transaction { transaction -> Void in
             transaction.updateMessage(messageId, update: { currentMessage in
+                if let previousText {
+                    guard let current = currentMessage.attributes.first(where: { $0 is AudioTranscriptionMessageAttribute }) as? AudioTranscriptionMessageAttribute, current.text == previousText else {
+                        return .skip
+                    }
+                }
                 let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
-                var attributes = currentMessage.attributes.filter { !($0 is AudioTranscriptionMessageAttribute) }
-                attributes.append(AudioTranscriptionMessageAttribute(id: Int64.random(in: Int64.min ... Int64.max), text: text, isPending: false, didRate: false, error: nil))
+                var attributes = currentMessage.attributes.filter { !($0 is AudioTranscriptionMessageAttribute) && !($0 is DerivedDataMessageAttribute) }
+                attributes.append(AudioTranscriptionMessageAttribute(id: 0, text: text, isPending: false, didRate: false, error: nil))
+                attributes.append(DerivedDataMessageAttribute(data: transcript.stored(in: currentMessage.derivedDataAttribute?.data ?? [:], words: words)))
                 return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
             })
         }.start()
@@ -357,43 +286,5 @@ public enum LuminaVoiceTranscription {
         |> map { sharedData -> LuminaSettings in
             return sharedData.entries[ApplicationSpecificSharedDataKeys.luminaSettings]?.get(LuminaSettings.self) ?? .defaultSettings
         }
-    }
-
-    // MARK: - Helpers
-
-    private static func voiceFile(in message: Message) -> TelegramMediaFile? {
-        for media in message.media {
-            if let file = media as? TelegramMediaFile, file.isVoice || file.isInstantVideo {
-                return file
-            }
-        }
-        return nil
-    }
-
-    // LuminaGram's UI strings are hardcoded English rather than routed through PresentationStrings
-    // - same rationale as LuminaGramSettingsController.swift: a fork-invented strings key has no
-    // cloud translation and would silently read English for non-English users regardless of their
-    // language.
-    private static func presentError(_ reason: FailureReason, displayUndo: @escaping (UndoOverlayContent) -> Void) {
-        let text: String
-        switch reason {
-        case .noAudio:
-            text = LuminaL10n.tr("Voice message isn't downloaded yet.")
-        case .authorizationDenied:
-            text = LuminaL10n.tr("Speech recognition permission is required. Enable it in Settings.")
-        case .onDeviceUnavailable:
-            text = LuminaL10n.tr("On-device transcription isn't available for this language.")
-        case .decodeFailed:
-            text = LuminaL10n.tr("Couldn't read this voice message.")
-        case .emptyResult:
-            text = LuminaL10n.tr("No speech was recognized.")
-        case .recognitionFailed:
-            text = LuminaL10n.tr("Transcription failed.")
-        }
-        presentInfo(text, displayUndo: displayUndo)
-    }
-
-    private static func presentInfo(_ text: String, displayUndo: @escaping (UndoOverlayContent) -> Void) {
-        displayUndo(.info(title: nil, text: text, timeout: nil, customUndoText: nil))
     }
 }

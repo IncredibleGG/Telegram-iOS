@@ -142,6 +142,10 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
     private var transcriptionDownloadProgress: Double?
     private var transcriptionDownloadMessageId: EngineMessage.Id?
     private var transcriptionDownloadDisposable: Disposable?
+    /// LuminaGram: what our own voice-to-text is doing for this message (`LuminaTranscriptionJobs`).
+    private var luminaTranscriptionJob: LuminaTranscriptionJobs.State?
+    private var luminaTranscriptionMessageId: EngineMessage.Id?
+    private var luminaTranscriptionDisposable: Disposable?
     public let textNode: TextNode
     public let textClippingNode: ASDisplayNode
     private var textSelectionNode: TextSelectionNode?
@@ -331,6 +335,40 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         })
     }
 
+    /// LuminaGram: the button turns while our own voice-to-text works on this message, whoever asked for it, and stops
+    /// when that ends, whatever came of it.
+    private func observeLuminaTranscription(context: AccountContext, messageId: EngineMessage.Id) {
+        guard self.luminaTranscriptionMessageId != messageId else {
+            return
+        }
+        self.luminaTranscriptionMessageId = messageId
+        self.luminaTranscriptionJob = nil
+        self.luminaTranscriptionDisposable?.dispose()
+        self.luminaTranscriptionDisposable = (LuminaTranscriptionJobs.shared.state(accountPeerId: context.account.peerId, messageId: messageId)
+        |> deliverOnMainQueue).startStrict(next: { [weak self] job in
+            guard let self, self.luminaTranscriptionJob != job else {
+                return
+            }
+            self.luminaTranscriptionJob = job
+            switch job {
+            case .working, .downloading:
+                if case .collapsed = self.audioTranscriptionState {
+                    self.audioTranscriptionState = .inProgress
+                }
+            case .delivered:
+                break
+            case nil:
+                if case .inProgress = self.audioTranscriptionState {
+                    self.audioTranscriptionState = .collapsed
+                }
+            }
+            // Not at once: the first value comes inside a layout pass.
+            Queue.mainQueue().justDispatch { [weak self] in
+                self?.requestUpdateLayout(true)
+            }
+        })
+    }
+
     deinit {
         self.statusDisposable.dispose()
         self.playbackStatusDisposable.dispose()
@@ -339,6 +377,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         self.audioLevelEventsDisposable.dispose()
         self.transcribeDisposable?.dispose()
         self.transcriptionDownloadDisposable?.dispose()
+        self.luminaTranscriptionDisposable?.dispose()
         self.compactThumbnailRedrawDisposable?.dispose()
     }
     
@@ -455,10 +494,36 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         return true
     }
 
+    /// LuminaGram: our own voice-to-text in place of the official path below, with and without Premium: a text that is
+    /// there opens and closes, whoever made it and whatever the official On Device or Cloud-based setting says, and for
+    /// the others the chat is asked (`requestLocalVoiceTranscription`). False where it can't be: the button isn't there
+    /// either (`displayTranscribe`).
+    private func luminaTranscribe(arguments: Arguments, message: EngineMessage) -> Bool {
+        if case .expanded = self.audioTranscriptionState {
+            self.audioTranscriptionState = .collapsed
+            self.isWaitingForCollapse = true
+            self.requestUpdateLayout(true)
+            self.updateTranscriptionExpanded?(self.audioTranscriptionState)
+        } else if let text = self.forcedAudioTranscriptionText ?? transcribedText(message: message), text.isFinished {
+            // The layout opens it.
+            self.audioTranscriptionState = .inProgress
+            self.requestUpdateLayout(true)
+        } else if let request = arguments.controllerInteraction.requestLocalVoiceTranscription {
+            // From here on the button follows the job (`observeLuminaTranscription`).
+            request(message)
+        } else {
+            return false
+        }
+        return true
+    }
+
     private func transcribe() {
-        // LuminaGram: `arguments` stays bound (upstream 13.5 only checks it for nil): the voice-to-text hook below
-        // reaches ChatControllerInteraction through it.
         guard let arguments = self.arguments, let context = self.context, let message = self.message else {
+            return
+        }
+        
+        // LuminaGram: our own voice-to-text takes every tap; what follows is the official path, kept as it is upstream.
+        if self.luminaTranscribe(arguments: arguments, message: EngineMessage(message)) {
             return
         }
         
@@ -467,20 +532,6 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         }
         
         let transcriptionText = self.forcedAudioTranscriptionText ?? transcribedText(message: EngineMessage(message))
-        // LuminaGram: a fresh voice-to-text goes to the free, on-device LuminaVoiceTranscription
-        // (Apple Speech, no server RPC, no premium/trial gate) + its auto-translate step, instead
-        // of the stock paywall/server path below. Only for a not-yet-transcribed message; expand/
-        // collapse of an already-transcribed one keeps the stock path. LuminaVoiceTranscription is
-        // in the top-level TelegramUI module (unreachable here) so it is invoked via the
-        // requestLocalVoiceTranscription hook on ChatControllerInteraction.
-        // Secret chats are left to upstream's own on-device engine (LocalMessageTranscription, 13.5): the
-        // transcript's auto-translate step here may use a network translator.
-        if transcriptionText == nil, case .collapsed = self.audioTranscriptionState, message.id.peerId.namespace != Namespaces.Peer.SecretChat {
-            self.audioTranscriptionState = .inProgress
-            self.requestUpdateLayout(true)
-            arguments.controllerInteraction.requestLocalVoiceTranscription(EngineMessage(message))
-            return
-        }
         // On the device (the speech settings, on by default without Premium) no trial is needed; the server's
         // transcription passes the trial check first (here, or before the device hands a message to the server).
         if transcriptionText == nil && !LocalMessageTranscription.isEnabled(context: context, peerId: message.id.peerId) && !self.serverTranscriptionAllowed() {
@@ -689,6 +740,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
         let audioTranscriptionState = self.audioTranscriptionState
         let forcedAudioTranscriptionText = self.forcedAudioTranscriptionText
         let transcriptionDownloadProgress = self.transcriptionDownloadProgress
+        let luminaTranscriptionJob = self.luminaTranscriptionJob // LuminaGram
         
         return { [weak self] arguments in
             return (CGFloat.greatestFiniteMagnitude, { [weak self] constrainedSize in
@@ -899,12 +951,6 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 if Namespaces.Message.allNonRegular.contains(arguments.message.id.namespace) {
                     displayTranscribe = false
                 } else if !isViewOnceMessage && !arguments.presentationData.isPreview {
-                    // LuminaGram: voice-to-text is free + on-device — always show the transcribe
-                    // button (Swiftgram-style), not only for premium / trial / boost. Secret chats keep
-                    // upstream's rule below (its on-device engine only, offered where it fits).
-                    if arguments.message.id.peerId.namespace != Namespaces.Peer.SecretChat {
-                        displayTranscribe = true
-                    }
                     let premiumConfiguration = PremiumConfiguration.with(appConfiguration: arguments.context.currentAppConfiguration.with { $0 })
                     if arguments.message.id.peerId.namespace == Namespaces.Peer.SecretChat {
                         // A secret chat's are transcribed on the device only, and offered only where it can (the guide of
@@ -930,7 +976,15 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                     }
                 }
                 
-                let transcribedText = forcedAudioTranscriptionText ?? transcribedText(message: EngineMessage(arguments.message))
+                // LuminaGram: the beginning of an official transcription, or why there was none, counts as no text: the
+                // button makes a new one.
+                let transcribedText = (forcedAudioTranscriptionText ?? transcribedText(message: EngineMessage(arguments.message))).flatMap { $0.isFinished ? $0 : nil }
+                
+                // LuminaGram: in place of the rule above. Our own voice-to-text is free and runs on the device: wherever
+                // the chat offers it, its button is there with and without Premium, in secret chats too. Elsewhere (a
+                // preview, a channel's recent actions) only a text that is there can be opened.
+                let luminaTranscribes = arguments.controllerInteraction.requestLocalVoiceTranscription != nil
+                displayTranscribe = (luminaTranscribes || transcribedText != nil) && !Namespaces.Message.allNonRegular.contains(arguments.message.id.namespace) && !isViewOnceMessage && !arguments.presentationData.isPreview
                 
                 switch audioTranscriptionState {
                 case .inProgress:
@@ -942,13 +996,20 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                 }
                 
                 let currentTime = Int32(Date().timeIntervalSince1970)
-                if LocalMessageTranscription.isLockedByTrialCooldown(context: arguments.context, message: EngineMessage(arguments.message), hasText: transcribedText != nil, cooldownUntil: arguments.associatedData.audioTranscriptionTrial.cooldownUntilTime, now: currentTime) {
+                // LuminaGram: ours has no trial, so it is never locked.
+                if !luminaTranscribes, LocalMessageTranscription.isLockedByTrialCooldown(context: arguments.context, message: EngineMessage(arguments.message), hasText: transcribedText != nil, cooldownUntil: arguments.associatedData.audioTranscriptionTrial.cooldownUntilTime, now: currentTime) {
                     updatedAudioTranscriptionState = .locked
                 }
                 
                 let effectiveAudioTranscriptionState = updatedAudioTranscriptionState ?? audioTranscriptionState
                 
                 var displayTrailingAnimatedDots = false
+                
+                // LuminaGram: a speech model downloading for our own voice-to-text.
+                var luminaDownloadProgress: Double?
+                if case let .downloading(progress) = luminaTranscriptionJob {
+                    luminaDownloadProgress = progress
+                }
                 
                 var isTranslating = false
                 if let transcribedText = transcribedText, case .expanded = effectiveAudioTranscriptionState {
@@ -962,8 +1023,12 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                             displayTrailingAnimatedDots = true
                             textString = modifiedString
                         } else {
-                            if let translateToLanguage = arguments.associatedData.translateToLanguage, !text.isEmpty && arguments.incoming {
-                                isTranslating = true
+                            // LuminaGram: our own transcript gets its translation in a step of its own, under it in the
+                            // same text (`LuminaVoiceTranscription`): none of the chat's has to be waited for, and none
+                            // takes its place.
+                            let luminaTranscript = LuminaTranscript.of(EngineMessage(arguments.message))
+                            if let translateToLanguage = arguments.associatedData.translateToLanguage, !text.isEmpty && arguments.incoming, luminaTranscript?.hasTranslation != true {
+                                isTranslating = luminaTranscript == nil
                                 for attribute in arguments.message.attributes {
                                     if let attribute = attribute as? TranslationMessageAttribute, !attribute.text.isEmpty, attribute.toLang == translateToLanguage {
                                         textString = NSAttributedString(string: attribute.text, font: textFont, textColor: messageTheme.primaryTextColor)
@@ -1003,7 +1068,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         }
                         textString = NSAttributedString(string: errorText, font: errorTextFont, textColor: messageTheme.secondaryTextColor)
                     }
-                } else if transcribedText == nil, case .inProgress = effectiveAudioTranscriptionState, let progress = transcriptionDownloadProgress {
+                } else if transcribedText == nil, case .inProgress = effectiveAudioTranscriptionState, let progress = luminaDownloadProgress ?? transcriptionDownloadProgress {
                     // The speech models download first (spec 2026-11-16): said where the text will be.
                     textString = NSAttributedString(string: LocalMessageTranscription.downloadText(progress: progress, format: { arguments.presentationData.strings.Chat_Dictation_Downloading($0).string }), font: textFont, textColor: messageTheme.secondaryTextColor)
                 } else {
@@ -1254,6 +1319,7 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                             strongSelf.message = arguments.message
                             strongSelf.arguments = arguments
                             strongSelf.observeTranscriptionDownload(messageId: arguments.message.id)
+                            strongSelf.observeLuminaTranscription(context: arguments.context, messageId: arguments.message.id)
                             strongSelf.file = arguments.file
                             
                             let _ = titleApply()

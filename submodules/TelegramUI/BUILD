@@ -572,6 +572,10 @@ swift_library(
         "//submodules/TelegramUI/Components/ChatThemeScreen",
         "//submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode",
         "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
+        # LuminaGram: our own voice-to-text (Sources/LuminaVoiceTranscription.swift, Sources/Lumina).
+        "//submodules/TelegramUI/Components/Chat/ChatInputDictationEngine",
+        "//submodules/TelegramUI/Components/Chat/ChatMessageLocalTranscription",
+        "//submodules/TelegramUI/Components/Chat/LuminaSpeechEngine",
         "//submodules/ContactsHelper",
         "//submodules/TelegramUI/Components/GlassBackgroundComponent",
         "//submodules/TelegramUI/Components/LiquidGlassShapes",
