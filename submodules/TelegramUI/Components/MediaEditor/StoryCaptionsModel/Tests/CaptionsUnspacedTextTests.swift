@@ -65,6 +65,23 @@ final class CaptionsUnspacedTextTests: XCTestCase {
         }
     }
 
+    /// A price, a name and a number keep the sign that is written before them.
+    func testASignStaysWithWhatItIsWrittenBefore() {
+        XCTAssertEqual(self.pieces("昨天只花了$20就買到"), ["昨", "天", "只", "花", "了", "$20", "就", "買", "到"])
+        XCTAssertEqual(self.pieces("請找@小明領取"), ["請", "找", "@小", "明", "領", "取"])
+        XCTAssertEqual(self.pieces("誤差±5度，考了+5分"), ["誤", "差", "±5", "度，", "考", "了", "+5", "分"])
+        XCTAssertEqual(self.pieces("€5、￥100，還有（＄20）和+3.5%"), ["€5、", "￥100，", "還", "有", "（＄20）", "和", "+3.5%"])
+        XCTAssertEqual(self.pieces("@durov說#旅行……#1"), ["@durov", "說", "#旅", "行……", "#1"])
+        // A hyphen may be that of a negative number, or be between two.
+        XCTAssertEqual(self.pieces("溫度是-5度，9點-10點"), ["溫", "度", "是-5", "度，", "9", "點-10", "點"])
+        XCTAssertEqual(self.pieces("很冷。-5度（-3度）"), ["很", "冷。", "-5", "度", "（-3", "度）"])
+        // Where there is something before it that it belongs to, that stays whole.
+        XCTAssertEqual(self.pieces("花了NT$200、HK＄20和20€買"), ["花", "了", "NT$200、", "HK＄20", "和", "20€", "買"])
+        XCTAssertEqual(self.pieces("玩3-5天，用C++寫信到a@b.c"), ["玩", "3-5", "天，", "用", "C++", "寫", "信", "到", "a@b.c"])
+        // And where it can't belong to what comes after it, it isn't parted from what is before it.
+        XCTAssertEqual(self.pieces("五十€買，三-五天，加@、#"), ["五", "十€", "買，", "三-", "五", "天，", "加@、#"])
+    }
+
     func testTheDictionaryKnowsTheWords() {
         XCTAssertEqual(self.pieces("ฉันไปเดินเล่นกับเพื่อน").prefix(2), ["ฉัน", "ไป"])
         for text in ["วันนี้อากาศดีมากฉันไปเดินเล่นที่สวนสาธารณะกับเพื่อน", "ខ្ញុំចង់ទៅផ្សារនៅថ្ងៃស្អែកជាមួយមិត្តភក្តិ", "ມື້ນີ້ອາກາດດີຫຼາຍຂ້ອຍໄປຍ່າງຫຼິ້ນ", "ဒီနေ့ရာသီဥတုကောင်းတယ်ကျွန်တော်"] {
