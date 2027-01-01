@@ -191,7 +191,7 @@ private enum LuminaVoiceMediaEntry: ItemListNodeEntry {
                 subtitle = String(format: LuminaL10n.tr("Recommended · %@ languages"), "\(languages)")
             case .apple:
                 title = "Apple Speech"
-                subtitle = LuminaL10n.tr("Languages set up for dictation")
+                subtitle = LuminaL10n.tr("Languages set up for iOS dictation")
             }
             return ItemListCheckboxItem(presentationData: presentationData, title: title, subtitle: subtitle, style: .left, checked: isSelected, zeroSeparatorInsets: false, sectionId: self.section, action: {
                 arguments.updateSttEngine(engine)
