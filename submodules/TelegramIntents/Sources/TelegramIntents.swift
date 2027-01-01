@@ -65,7 +65,7 @@ public func donateSendMessageIntent(account: Account, sharedContext: SharedAccou
         }
         |> mapToSignal { unlocked -> Signal<[(EngineRawPeer, SendMessageIntentSubject, UIImage?)], NoError> in
             if unlocked {
-                return sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.intentsSettings])
+                return sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.intentsSettings, ApplicationSpecificSharedDataKeys.luminaSettings])
                 |> take(1)
                 |> mapToSignal { sharedData -> Signal<[(EngineRawPeer, SendMessageIntentSubject)], NoError> in
                     let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.intentsSettings]?.get(IntentsSettings.self) ?? IntentsSettings.defaultSettings
@@ -76,6 +76,13 @@ public func donateSendMessageIntent(account: Account, sharedContext: SharedAccou
                         return .single([])
                     }
                     
+                    // LuminaGram: chat-lock / private folder. A locked chat is not suggested by the system either.
+                    let luminaSettings = sharedData.entries[ApplicationSpecificSharedDataKeys.luminaSettings]?.get(LuminaSettings.self) ?? LuminaSettings.defaultSettings
+                    var peerIds = peerIds
+                    if let lockedPeerIds = LuminaChatLock.peerIdsKeptFromSystem(settings: luminaSettings, isMainApp: sharedContext.applicationBindings.isMainApp) {
+                        peerIds.removeAll(where: { lockedPeerIds.contains($0.toInt64()) })
+                    }
+
                     return TelegramEngine(account: account).data.get(
                         EngineDataMap(peerIds.map(TelegramEngine.EngineData.Item.Peer.Peer.init)),
                         EngineDataMap(peerIds.map(TelegramEngine.EngineData.Item.Peer.IsContact.init)),
@@ -216,6 +223,13 @@ public func donateSendMessageIntent(account: Account, sharedContext: SharedAccou
 public func deleteSendMessageIntents(peerId: EnginePeer.Id) {
     if #available(iOS 10.0, *) {
         INInteraction.delete(with: "sendMessage_\(peerId.toInt64())")
+    }
+}
+
+// LuminaGram: chat-lock / private folder. The same for the locked chats, which are stored as plain numbers.
+public func deleteSendMessageIntents(rawPeerIds: Set<Int64>) {
+    for peerId in rawPeerIds {
+        INInteraction.delete(with: "sendMessage_\(peerId)")
     }
 }
 

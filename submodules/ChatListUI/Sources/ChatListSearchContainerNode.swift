@@ -220,8 +220,24 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         
         self.edgeEffectView = EdgeEffectView()
         
+        // LuminaGram: chat-lock / private folder. Locked chats stay out of everything this screen
+        // finds or suggests until the secret code is typed (LuminaChatLock.swift). Only for the
+        // search of the chat list itself: displaySearchFilters is false where a recipient is picked,
+        // and hidden chats are offered there on purpose.
+        let luminaHiddenPeerIds = Promise<Set<Int64>?>(nil)
+        if displaySearchFilters {
+            luminaHiddenPeerIds.set(LuminaChatLock.hiddenPeerIds(accountManager: context.sharedContext.accountManager)
+            |> map { hiddenPeerIds -> Set<Int64>? in
+                // Searching inside an opened forum finds its topics and messages as before.
+                guard case let .forum(peerId) = location else {
+                    return hiddenPeerIds
+                }
+                return hiddenPeerIds?.subtracting([peerId.toInt64()])
+            })
+        }
+
         self.filterContainerNode = ChatListSearchFiltersContainerNode()
-        self.paneContainerNode = ChatListSearchPaneContainerNode(context: context, animationCache: animationCache, animationRenderer: animationRenderer, updatedPresentationData: updatedPresentationData, peersFilter: self.peersFilter, requestPeerType: self.requestPeerType, excludedPeerIds: self.excludedPeerIds, location: location, communityId: communityId, searchQuery: self.searchQuery.get(), searchOptions: self.searchOptions.get(), navigationController: navigationController, parentController: parentController())
+        self.paneContainerNode = ChatListSearchPaneContainerNode(context: context, animationCache: animationCache, animationRenderer: animationRenderer, updatedPresentationData: updatedPresentationData, peersFilter: self.peersFilter, requestPeerType: self.requestPeerType, excludedPeerIds: self.excludedPeerIds, location: location, communityId: communityId, searchQuery: self.searchQuery.get(), searchOptions: self.searchOptions.get(), luminaHiddenPeerIds: luminaHiddenPeerIds.get(), navigationController: navigationController, parentController: parentController())
         self.paneContainerNode.clipsToBounds = true
         
         super.init()
@@ -463,9 +479,13 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
             }
             |> mapToSignal { query -> Signal<[EnginePeer], NoError> in
                 if let query = query {
-                    return context.account.postbox.searchPeers(query: query.lowercased())
-                    |> map { local -> [EnginePeer] in
-                        return Array(local.compactMap { $0.peer }.prefix(10).map(EnginePeer.init))
+                    return combineLatest(context.account.postbox.searchPeers(query: query.lowercased()), luminaHiddenPeerIds.get())
+                    |> map { local, hiddenPeerIds -> [EnginePeer] in
+                        var peers = local.compactMap { $0.peer }
+                        if let hiddenPeerIds {
+                            peers.removeAll(where: { hiddenPeerIds.contains($0.id.toInt64()) })
+                        }
+                        return Array(peers.prefix(10).map(EnginePeer.init))
                     }
                 } else {
                     return .single([])

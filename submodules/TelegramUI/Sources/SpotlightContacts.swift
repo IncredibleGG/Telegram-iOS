@@ -5,6 +5,8 @@ import TelegramCore
 import Display
 import CoreSpotlight
 import UniformTypeIdentifiers
+import TelegramUIPreferences
+import TelegramIntents
 
 private let roundCorners = { () -> UIImage in
     let diameter: CGFloat = 60.0
@@ -248,6 +250,43 @@ private func manageableSpotlightContacts(appBasePath: String, accounts: Signal<[
     }
 }
 
+// LuminaGram: chat-lock / private folder (LuminaChatLock.swift). Outside the app a locked chat must not be found,
+// so its contact or bot is left out of the index while a secret code exists, revealed or not. Locking a chat takes
+// it out again: SpotlightIndexStorage.update removes whatever is no longer in the list. No new Siri suggestions are
+// made for a locked chat (TelegramIntents.swift); the ones from before it was locked are taken back here, at launch
+// and whenever the locked chats change or a code is set or cleared.
+private func withoutLockedChats(queue: Queue, accountManager: AccountManager<TelegramAccountManagerTypes>) -> (Signal<[EnginePeer.Id: SpotlightIndexStorageItem], NoError>) -> Signal<[EnginePeer.Id: SpotlightIndexStorageItem], NoError> {
+    // The secret code is in the Keychain, not in LuminaSettings: LuminaChatLock tells when one is set or cleared. It
+    // is subscribed to on the main queue, like everywhere else.
+    let lockChanges = deferred { () -> Signal<Void, NoError> in
+        return .single(Void())
+        |> then(LuminaChatLock.changes(accountManager: accountManager))
+    }
+    |> runOn(Queue.mainQueue())
+
+    let lockedPeerIds = combineLatest(queue: queue, accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.luminaSettings]), lockChanges)
+    |> map { sharedData, _ -> Set<Int64>? in
+        let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.luminaSettings]?.get(LuminaSettings.self) ?? LuminaSettings.defaultSettings
+        return LuminaChatLock.peerIdsKeptFromSystem(settings: settings, isMainApp: true)
+    }
+    |> distinctUntilChanged
+    |> beforeNext { lockedPeerIds in
+        if let lockedPeerIds {
+            deleteSendMessageIntents(rawPeerIds: lockedPeerIds)
+        }
+    }
+
+    return { contacts in
+        return combineLatest(queue: queue, contacts, lockedPeerIds)
+        |> map { contacts, lockedPeerIds -> [EnginePeer.Id: SpotlightIndexStorageItem] in
+            guard let lockedPeerIds else {
+                return contacts
+            }
+            return contacts.filter { !lockedPeerIds.contains($0.key.toInt64()) }
+        }
+    }
+}
+
 private final class SpotlightDataContextImpl {
     private let queue: Queue
     private let appBasePath: String
@@ -291,6 +330,7 @@ private final class SpotlightDataContextImpl {
             }
             return true
         }))
+        |> withoutLockedChats(queue: self.queue, accountManager: self.accountManager)
         |> deliverOn(self.queue)).startStrict(next: { [weak self] items in
             guard let strongSelf = self else {
                 return

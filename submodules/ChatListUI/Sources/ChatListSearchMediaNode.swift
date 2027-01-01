@@ -637,6 +637,18 @@ final class ChatListSearchMediaNode: ASDisplayNode, ASScrollViewDelegate {
     public var beganInteractiveDragging: (() -> Void)?
     public var loadMore: (() -> Void)?
     
+    // LuminaGram: chat-lock / private folder (LuminaChatLock.swift). On while chats are hidden. Their photos are left
+    // out, so the grid can end up shorter than the screen: it cannot be scrolled then, and scrolling is all that asks
+    // for more. A short grid therefore asks by itself, as a list does, and can be pulled. It asks again only after
+    // something was added, so it does not run through page after page of hidden photos.
+    var luminaFillsScreen: Bool = false {
+        didSet {
+            self.luminaLoadMoreItemCount = 0
+            self.scrollNode.view.alwaysBounceVertical = self.luminaFillsScreen
+        }
+    }
+    private var luminaLoadMoreItemCount = 0
+
     init(context: AccountContext, contentType: ContentType, openMessage: @escaping (EngineRawMessage, ChatControllerInteractionOpenMessageMode) -> Void, messageContextAction: @escaping (EngineRawMessage, ASDisplayNode?, CGRect?, UIGestureRecognizer?) -> Void, toggleMessageSelection: @escaping (EngineMessage.Id, Bool) -> Void) {
         self.context = context
         self.contentType = contentType
@@ -813,6 +825,12 @@ final class ChatListSearchMediaNode: ASDisplayNode, ASScrollViewDelegate {
             }
         }
         self.scrollNode.view.isScrollEnabled = !isScrollingLockedAtTop
+
+        // LuminaGram: chat-lock / private folder, see luminaFillsScreen.
+        if self.luminaFillsScreen && itemsLayout.contentHeight <= size.height && self.mediaItems.count != self.luminaLoadMoreItemCount {
+            self.luminaLoadMoreItemCount = self.mediaItems.count
+            self.loadMore?()
+        }
     }
     
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {

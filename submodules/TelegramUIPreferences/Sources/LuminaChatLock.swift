@@ -8,8 +8,8 @@ import SwiftSignalKit
 // across platforms.
 //
 // A locked conversation is taken out of the chat list (ChatListNodeEntries.swift) and out of
-// local chat-list search until the secret code is typed into the ordinary chat-list search
-// field (ChatListSearchContainerNode.swift). Reveal then lasts for the lifetime of the
+// chat-list search (ChatListSearchListPaneNode.swift) until the secret code is typed into the
+// search field (ChatListSearchContainerNode.swift). Reveal then lasts for the lifetime of the
 // process only - it is deliberately NOT persisted, so a restart re-hides everything, exactly
 // like `revealed` on the other two platforms.
 //
@@ -94,6 +94,44 @@ public enum LuminaChatLock {
         return Set(locked)
     }
 
+    // hiddenPeerIdsSnapshot() for a screen that stays open while the folder is revealed or
+    // changed: the current value at once (synchronously, when subscribed to), then a new one
+    // whenever it differs. ChatListSearchContainerNode.swift takes one of these for the whole
+    // search screen, so the Keychain is read once per search and not once per pane or query.
+    public static func hiddenPeerIds(accountManager: AccountManager<TelegramAccountManagerTypes>) -> Signal<Set<Int64>?, NoError> {
+        return Signal<Void, NoError>.single(Void())
+        |> then(changes(accountManager: accountManager))
+        |> map { _ -> Set<Int64>? in
+            return hiddenPeerIdsSnapshot()
+        }
+        |> distinctUntilChanged
+    }
+
+    // For what the app itself hands to iOS: Spotlight contacts and Siri suggestions. Those stay
+    // visible outside the app after the folder is hidden again, so every locked chat is left out
+    // of them for as long as a secret code exists, revealed or not. nil means "nothing to leave
+    // out". Leaving a chat out there strands nobody, so this one does not fail open: a code that
+    // cannot be read counts as existing - the phone is locked right now, or this runs in the
+    // share extension, which cannot see the app's Keychain items.
+    public static func peerIdsKeptFromSystem(settings: LuminaSettings, isMainApp: Bool) -> Set<Int64>? {
+        if settings.lockedChats.isEmpty {
+            return nil
+        }
+        if isMainApp, case .notFound = LuminaKeychain.getData(LuminaKeychainKey.chatLockCode) {
+            return nil
+        }
+        return Set(settings.lockedChats)
+    }
+
+    // Called by LuminaKeychain when a secret code was set for the first time or cleared (not when
+    // it was replaced): locked chats are hidden only while there is one, so whatever listens to
+    // changes() has to look again.
+    static func secretCodeSetOrCleared() {
+        Queue.mainQueue().async {
+            changesPipe.putNext(())
+        }
+    }
+
     // Re-arms the folder for a fresh process. Never called automatically - `revealedFlag`
     // simply starts false on every launch, which is the re-arm.
     public static func reveal() {
@@ -149,9 +187,10 @@ public enum LuminaChatLock {
     }
 
     // Fires when the locked set changes (lock/unlock, from any device state restore) OR the
-    // reveal flag changes. ChatListNode.swift subscribes to this once to know when to
-    // recompute chatListNodeEntriesForView(); everything else (the predicate above) is read
-    // fresh on every call, so this signal only needs to say "something changed", never what.
+    // reveal flag changes OR a secret code is set or cleared. ChatListNode.swift subscribes to
+    // this once to know when to recompute chatListNodeEntriesForView(); everything else (the
+    // predicate above) is read fresh on every call, so this signal only needs to say "something
+    // changed", never what.
     //
     // ensureSubscribed(accountManager:) is called lazily here too (mirroring
     // LuminaSettingsCache's own contract) so that a caller who only ever calls changes() -
