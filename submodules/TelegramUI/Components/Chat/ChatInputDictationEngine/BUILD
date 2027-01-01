@@ -25,6 +25,8 @@ swift_library(
 filegroup(
     name = "clips",
     srcs = glob(["Tests/Clips/*.wav"]),
+    # LuminaGram: LuminaSpeechEngineTests reads them too.
+    visibility = ["//submodules/TelegramUI/Components/Chat/LuminaSpeechEngine:__pkg__"],
 )
 
 swift_test(
