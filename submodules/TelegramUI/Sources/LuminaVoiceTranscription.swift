@@ -27,17 +27,17 @@ public enum LuminaVoiceTranscription {
     /// "Auto-transcribe" leaves longer messages to a tap.
     private static let longestAutomatic = 600.0
 
-    /// True when `message` carries a voice note or round video that this feature can act on. Not one that is there to
-    /// be played once: its text would stay.
+    /// True when `message` carries a voice note or round video that this feature can act on. One that is there to be
+    /// played once too, as always: it has no button, and "Transcribe" is in its menu.
     public static func isApplicable(to message: Message) -> Bool {
-        return voiceFile(in: message) != nil && message.minAutoremoveOrClearTimeout != viewOnceTimeout
+        return voiceFile(in: message) != nil
     }
 
     /// Entry point of the button on the message and of its context menu, through
     /// `ChatControllerInteraction.requestLocalVoiceTranscription`. `controller`: the chat, where what has to be asked or
     /// said about it is shown.
     public static func transcribe(context: AccountContext, message: Message, controller: ViewController) {
-        guard let file = voiceFile(in: message), isApplicable(to: message) else {
+        guard let file = voiceFile(in: message) else {
             return
         }
         LuminaTranscriber.shared.transcribe(context: context, message: EngineMessage(message), file: file, controller: controller)
@@ -46,7 +46,11 @@ public enum LuminaVoiceTranscription {
     /// "Auto-transcribe in translated chats": `message` is on the screen of a chat that has translation on. Nothing is
     /// asked, downloaded or said for it: where a speech model is missing, it waits for a tap.
     public static func transcribeAutomatically(context: AccountContext, message: Message) {
-        guard let file = voiceFile(in: message), file.isVoice, isApplicable(to: message) else {
+        guard let file = voiceFile(in: message), file.isVoice else {
+            return
+        }
+        // Not one that is there to be played once: nobody asked for a text of it that stays.
+        guard message.minAutoremoveOrClearTimeout != viewOnceTimeout else {
             return
         }
         guard message.id.namespace == Namespaces.Message.Cloud, message.effectivelyIncoming(context.account.peerId) else {
@@ -68,6 +72,74 @@ public enum LuminaVoiceTranscription {
             }
         }
         return nil
+    }
+
+    // MARK: - A message on its way
+
+    // A message that is being sent has its button too, and a job may take longer than the sending: then the message has
+    // got another id and its sound file another place when the job wants them.
+
+    /// The message's sound file for a job to keep, whatever becomes of the message in the meantime. `message` may be from
+    /// some time ago ("Try Again"). `downloading`: see `LuminaMessageAudio.file`.
+    static func audio(context: AccountContext, message: Message, file: TelegramMediaFile, downloading: Bool) -> Signal<LuminaMessageAudio.File, LuminaMessageAudio.Failure> {
+        return audio(context: context, message: message, file: file, downloading: downloading, attemptsLeft: 2)
+    }
+
+    private static func audio(context: AccountContext, message: Message, file: TelegramMediaFile, downloading: Bool, attemptsLeft: Int) -> Signal<LuminaMessageAudio.File, LuminaMessageAudio.Failure> {
+        return context.account.postbox.transaction { transaction -> (message: Message, file: TelegramMediaFile, audio: LuminaMessageAudio.File?) in
+            let current = currentId(of: message, transaction: transaction).flatMap { transaction.getMessage($0) } ?? message
+            let file = voiceFile(in: current) ?? file
+            // If it is here: it is moved only after the message has changed, which is after this.
+            let audio = context.account.postbox.mediaBox.completedResourcePath(file.resource).flatMap { LuminaMessageAudio.File(media: file, path: $0) }
+            return (current, file, audio)
+        }
+        |> castError(LuminaMessageAudio.Failure.self)
+        |> mapToSignal { current, file, audio -> Signal<LuminaMessageAudio.File, LuminaMessageAudio.Failure> in
+            if let audio {
+                return .single(audio)
+            }
+            return LuminaMessageAudio.file(context: context, message: EngineMessage(current), media: file, downloading: downloading)
+        }
+        |> `catch` { failure -> Signal<LuminaMessageAudio.File, LuminaMessageAudio.Failure> in
+            // It was here and was moved at that very moment: the message says where it is now.
+            guard failure == .unreadable, attemptsLeft > 0 else {
+                return .fail(failure)
+            }
+            return audio(context: context, message: message, file: file, downloading: downloading, attemptsLeft: attemptsLeft - 1)
+        }
+    }
+
+    /// Nil: the message is gone.
+    private static func currentId(of message: Message, transaction: Transaction) -> MessageId? {
+        if transaction.getMessage(message.id) != nil {
+            return message.id
+        }
+        let sentNamespace: MessageId.Namespace
+        switch message.id.namespace {
+        case Namespaces.Message.Local:
+            sentNamespace = Namespaces.Message.Cloud
+        case Namespaces.Message.ScheduledLocal:
+            sentNamespace = Namespaces.Message.ScheduledCloud
+        case Namespaces.Message.QuickReplyLocal:
+            sentNamespace = Namespaces.Message.QuickReplyCloud
+        case Namespaces.Message.WelcomeMessageLocal:
+            sentNamespace = Namespaces.Message.WelcomeMessageCloud
+        default:
+            return nil
+        }
+        if let globallyUniqueId = message.globallyUniqueId, let id = transaction.messageIdForGloballyUniqueMessageId(peerId: message.id.peerId, id: globallyUniqueId) {
+            return id
+        }
+        // Several that were sent at once keep only this. It was sent just now, so it is one of the last ones.
+        var result: MessageId?
+        transaction.scanTopMessages(peerId: message.id.peerId, namespace: sentNamespace, limit: 200, { sent in
+            if sent.stableId == message.stableId {
+                result = sent.id
+                return false
+            }
+            return true
+        })
+        return result
     }
 
     // MARK: - Languages
@@ -147,7 +219,7 @@ public enum LuminaVoiceTranscription {
     /// Stores what was written for `message`, and then its translation where the settings ask for one. `words`: with
     /// their times, if the engine says them. `language`: the code of the one it is in, if that is known.
     static func deliver(context: AccountContext, message: Message, engine: LuminaSttEngine, text: String, words: [TinyASRWord], language: String?) {
-        store(context: context, messageId: message.id, transcript: LuminaTranscript(engine: engine.rawValue, hasTranslation: false), text: text, words: words, inPlaceOf: nil)
+        store(context: context, message: message, transcript: LuminaTranscript(engine: engine.rawValue, hasTranslation: false), text: text, words: words, inPlaceOf: nil)
 
         // LuminaGram: what is said in a secret chat is never sent anywhere by itself.
         guard message.id.peerId.namespace != Namespaces.Peer.SecretChat else {
@@ -200,7 +272,7 @@ public enum LuminaVoiceTranscription {
                     // Same two-segment-in-one-string shape as the Android port (LuminaVoiceToText):
                     // the transcription slot is a plain String, so a styled sub-line can't survive
                     // persistence - a blank line separates transcript from translation instead.
-                    store(context: context, messageId: message.id, transcript: LuminaTranscript(engine: engine.rawValue, hasTranslation: true), text: text + "\n\n" + translatedTrimmed, words: nil, inPlaceOf: text)
+                    store(context: context, message: message, transcript: LuminaTranscript(engine: engine.rawValue, hasTranslation: true), text: text + "\n\n" + translatedTrimmed, words: nil, inPlaceOf: text)
                 })
             })
         })
@@ -242,8 +314,11 @@ public enum LuminaVoiceTranscription {
     /// Everything at once, so the message is laid out once. The transcription's id is 0, which says that no server knows
     /// it (`storeLocallyTranscribedAudio`): there is nothing to rate. `inPlaceOf`: only if that is still the message's
     /// text, which may have been made anew in the meantime. `words`: see `LuminaTranscript.stored`.
-    private static func store(context: AccountContext, messageId: MessageId, transcript: LuminaTranscript, text: String, words: [TinyASRWord]?, inPlaceOf previousText: String?) {
+    private static func store(context: AccountContext, message: Message, transcript: LuminaTranscript, text: String, words: [TinyASRWord]?, inPlaceOf previousText: String?) {
         let _ = context.account.postbox.transaction { transaction -> Void in
+            guard let messageId = currentId(of: message, transaction: transaction) else {
+                return
+            }
             transaction.updateMessage(messageId, update: { currentMessage in
                 if let previousText {
                     guard let current = currentMessage.attributes.first(where: { $0 is AudioTranscriptionMessageAttribute }) as? AudioTranscriptionMessageAttribute, current.text == previousText else {

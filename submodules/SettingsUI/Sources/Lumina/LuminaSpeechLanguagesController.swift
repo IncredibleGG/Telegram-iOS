@@ -27,28 +27,41 @@ public func luminaSpeechDownloadErrorText(_ error: LuminaSpeechDownloadError) ->
         return LuminaL10n.tr("The download arrived damaged. Try again.")
     case .noSpace:
         return LuminaL10n.tr("There isn't enough free space on this device. Free up some space and try again.")
-    case .disk, .deleted:
+    case .disk, .deleted, .stopped:
         return LuminaL10n.tr("The download couldn't be saved on this device. Try again.")
     }
 }
 
-/// At once, and after every model that arrives or goes.
-func luminaSpeechModels() -> Signal<(downloaded: [LuminaSpeechModel], sharedWithDictation: [LuminaSpeechModel]), NoError> {
+/// What the store has and is downloading, whoever asked for it: this list, or a message in a chat.
+struct LuminaSpeechModels {
+    let downloaded: [LuminaSpeechModel]
+    let sharedWithDictation: [LuminaSpeechModel]
+    /// 0...1.
+    let downloading: [LuminaSpeechModel: Double]
+}
+
+/// At once, and after every change.
+func luminaSpeechModels() -> Signal<LuminaSpeechModels, NoError> {
     return Signal { subscriber in
         let update: () -> Void = {
             let store = LuminaSpeech.store
             let downloaded = Set(store.downloaded)
-            subscriber.putNext((
+            subscriber.putNext(LuminaSpeechModels(
                 downloaded: LuminaSpeechManifest.recognizers.filter { downloaded.contains($0) },
-                sharedWithDictation: LuminaSpeechManifest.recognizers.filter { !downloaded.contains($0) && store.isDownloaded($0) }
+                sharedWithDictation: LuminaSpeechManifest.recognizers.filter { !downloaded.contains($0) && store.isDownloaded($0) },
+                downloading: store.downloads
             ))
         }
         update()
-        let observer = NotificationCenter.default.addObserver(forName: LuminaSpeechModelStore.didChange, object: nil, queue: .main, using: { _ in
-            update()
-        })
+        let observers = [LuminaSpeechModelStore.didChange, LuminaSpeechModelStore.downloadsDidChange].map { name in
+            return NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main, using: { _ in
+                update()
+            })
+        }
         return ActionDisposable {
-            NotificationCenter.default.removeObserver(observer)
+            for observer in observers {
+                NotificationCenter.default.removeObserver(observer)
+            }
         }
     }
     |> runOn(Queue.mainQueue())
@@ -59,40 +72,46 @@ private final class LuminaSpeechDownloads {
     static let shared = LuminaSpeechDownloads()
 
     private var requests: [LuminaSpeechModel: LuminaSpeechModelStore.Request] = [:]
-    private var progressValue: [LuminaSpeechModel: Double] = [:]
-    private let progressPromise = ValuePromise<[LuminaSpeechModel: Double]>([:], ignoreRepeated: true)
+    private var starting = Set<LuminaSpeechModel>()
+    private let startingPromise = ValuePromise<Set<LuminaSpeechModel>>([], ignoreRepeated: true)
 
-    /// 0...1, for those under way.
-    var progress: Signal<[LuminaSpeechModel: Double], NoError> {
-        return self.progressPromise.get()
+    /// Those the store hasn't begun with, as it may be busy: the tap shows at once all the same.
+    var startingModels: Signal<Set<LuminaSpeechModel>, NoError> {
+        return self.startingPromise.get()
     }
 
     func start(_ model: LuminaSpeechModel, failed: @escaping (LuminaSpeechDownloadError) -> Void) {
         guard self.requests[model] == nil else {
             return
         }
-        self.update(model, 0.0)
+        self.setStarting(model, true)
         // The voice activity model goes with every language, and the identifier is the first thing a message needs.
-        self.requests[model] = LuminaSpeech.store.ensure([model, LuminaSpeechManifest.languageIdentifier, LuminaSpeechManifest.voiceActivity], progress: { [weak self] value in
-            self?.update(model, value)
+        self.requests[model] = LuminaSpeech.store.ensure([model, LuminaSpeechManifest.languageIdentifier, LuminaSpeechManifest.voiceActivity], progress: { [weak self] _ in
+            self?.setStarting(model, false)
         }, completion: { [weak self] result in
             self?.requests[model] = nil
-            self?.update(model, nil)
-            if case let .failure(error) = result, error != .deleted {
+            self?.setStarting(model, false)
+            if case let .failure(error) = result, error != .deleted, error != .stopped {
                 failed(error)
             }
         })
     }
 
-    /// What has arrived of it stays, for the next try.
+    /// For a message that waits for it too: what the row shows is one download. What has arrived of it stays, for the
+    /// next try.
     func cancel(_ model: LuminaSpeechModel) {
         self.requests.removeValue(forKey: model)?.cancel()
-        self.update(model, nil)
+        self.setStarting(model, false)
+        LuminaSpeech.store.stop([model])
     }
 
-    private func update(_ model: LuminaSpeechModel, _ value: Double?) {
-        self.progressValue[model] = value
-        self.progressPromise.set(self.progressValue)
+    private func setStarting(_ model: LuminaSpeechModel, _ isStarting: Bool) {
+        if isStarting {
+            self.starting.insert(model)
+        } else {
+            self.starting.remove(model)
+        }
+        self.startingPromise.set(self.starting)
     }
 }
 
@@ -244,7 +263,7 @@ private enum LuminaSpeechLanguagesEntry: ItemListNodeEntry {
     }
 }
 
-private func luminaSpeechLanguagesControllerEntries(presentationData: PresentationData, downloaded: [LuminaSpeechModel], sharedWithDictation: [LuminaSpeechModel], progress: [LuminaSpeechModel: Double]) -> [LuminaSpeechLanguagesEntry] {
+private func luminaSpeechLanguagesControllerEntries(presentationData: PresentationData, models: LuminaSpeechModels, starting: Set<LuminaSpeechModel>) -> [LuminaSpeechLanguagesEntry] {
     let languageCode = presentationData.strings.baseLanguageCode
     let locale = Locale(identifier: languageCode)
     let separator = languageCode.hasPrefix("zh") || languageCode.hasPrefix("ja") ? "、" : ", "
@@ -253,11 +272,11 @@ private func luminaSpeechLanguagesControllerEntries(presentationData: Presentati
     }
     let rows = LuminaSpeechManifest.recognizers.map { model -> LuminaSpeechLanguagesRow in
         let state: LuminaSpeechLanguagesRow.State
-        if downloaded.contains(model) {
+        if models.downloaded.contains(model) {
             state = .downloaded
-        } else if let value = progress[model] {
+        } else if let value = models.downloading[model] ?? (starting.contains(model) ? 0.0 : nil) {
             state = .downloading(value)
-        } else if sharedWithDictation.contains(model) {
+        } else if models.sharedWithDictation.contains(model) {
             state = .sharedWithDictation
         } else {
             state = .available
@@ -314,11 +333,11 @@ func luminaSpeechLanguagesController(context: AccountContext) -> ViewController 
     let signal = combineLatest(queue: .mainQueue(),
         context.sharedContext.presentationData,
         luminaSpeechModels(),
-        LuminaSpeechDownloads.shared.progress
+        LuminaSpeechDownloads.shared.startingModels
     )
-    |> map { presentationData, models, progress -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, models, starting -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(LuminaL10n.tr("Languages")), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: luminaSpeechLanguagesControllerEntries(presentationData: presentationData, downloaded: models.downloaded, sharedWithDictation: models.sharedWithDictation, progress: progress), style: .blocks, animateChanges: true)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: luminaSpeechLanguagesControllerEntries(presentationData: presentationData, models: models, starting: starting), style: .blocks, animateChanges: true)
         return (controllerState, (listState, arguments))
     }
 

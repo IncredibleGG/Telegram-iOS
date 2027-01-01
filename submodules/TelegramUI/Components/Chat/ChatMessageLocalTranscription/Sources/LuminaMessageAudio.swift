@@ -16,14 +16,42 @@ public enum LuminaMessageAudio {
         case unreadable
     }
 
+    /// A message's sound file, for as long as this is kept. The cache's own may be gone by the time it is the message's
+    /// turn: it is moved when a message that was being sent arrives, and it may be cleared. A link takes no space.
+    public final class File {
+        fileprivate let media: TelegramMediaFile
+        private let copy: EngineTempBoxFile
+
+        fileprivate var path: String {
+            return self.copy.path
+        }
+
+        /// Nil: there is no file at `path`, any more.
+        public init?(media: TelegramMediaFile, path: String) {
+            self.media = media
+            // AVAudioFile goes by the extension, which a file in the cache doesn't have.
+            self.copy = EngineTempBox.shared.tempFile(fileName: LuminaMessageAudio.pathExtension(of: media).map { "audio.\($0)" } ?? "audio")
+            let fileManager = FileManager.default
+            try? fileManager.removeItem(atPath: self.copy.path)
+            guard (try? fileManager.linkItem(atPath: path, toPath: self.copy.path)) != nil || (try? fileManager.copyItem(atPath: path, toPath: self.copy.path)) != nil else {
+                EngineTempBox.shared.dispose(self.copy)
+                return nil
+            }
+        }
+
+        deinit {
+            EngineTempBox.shared.dispose(self.copy)
+        }
+    }
+
     /// For a file that isn't on the device yet.
     private static let downloadTime = 300.0
 
     private static let queue = Queue(name: "luminagram.message-audio", qos: .userInitiated)
 
-    /// Where the message's file is, once it is here. `downloading`: it is downloaded if it isn't; otherwise it is only
-    /// waited for, as the chat downloads it or the user does.
-    public static func path(context: AccountContext, message: EngineMessage, file: TelegramMediaFile, downloading: Bool) -> Signal<String, Failure> {
+    /// The message's file, once it is here. `downloading`: it is downloaded if it isn't; otherwise it is only waited for,
+    /// as the chat downloads it or the user does.
+    public static func file(context: AccountContext, message: EngineMessage, media file: TelegramMediaFile, downloading: Bool) -> Signal<File, Failure> {
         return Signal { subscriber in
             let disposable = DisposableSet()
             if downloading {
@@ -34,30 +62,31 @@ public enum LuminaMessageAudio {
             disposable.add((context.engine.resources.data(resource: EngineMediaResource(file.resource))
             |> filter { $0.isComplete }
             |> take(1)).startStrict(next: { data in
-                subscriber.putNext(data.path)
-                subscriber.putCompletion()
+                // Before anything else can happen to it.
+                if let file = File(media: file, path: data.path) {
+                    subscriber.putNext(file)
+                    subscriber.putCompletion()
+                } else {
+                    subscriber.putError(.unreadable)
+                }
             }))
             return disposable
         }
         |> timeout(LuminaMessageAudio.downloadTime, queue: Queue.concurrentDefaultQueue(), alternate: .fail(.notDownloaded))
     }
 
-    /// The sound of `file`, which is at `path`: one value, on a queue of its own. Disposing of it stops the work.
-    public static func samples(of file: TelegramMediaFile, path: String) -> Signal<[Float], Failure> {
+    /// The sound of `file`: one value, on a queue of its own. Disposing of it stops the work.
+    public static func samples(of file: File) -> Signal<[Float], Failure> {
         return Signal { subscriber in
-            let copy: EngineTempBoxFile
+            var converted: EngineTempBoxFile?
             let readable: Signal<String?, NoError>
-            if let pathExtension = LuminaMessageAudio.pathExtension(of: file) {
-                // AVAudioFile goes by the extension, which a downloaded file doesn't have.
-                copy = EngineTempBox.shared.tempFile(fileName: "audio.\(pathExtension)")
-                let fileManager = FileManager.default
-                try? fileManager.removeItem(atPath: copy.path)
-                let isThere = (try? fileManager.linkItem(atPath: path, toPath: copy.path)) != nil || (try? fileManager.copyItem(atPath: path, toPath: copy.path)) != nil
-                readable = .single(isThere ? copy.path : nil)
+            if LuminaMessageAudio.pathExtension(of: file.media) != nil {
+                readable = .single(file.path)
             } else {
-                copy = EngineTempBox.shared.tempFile(fileName: "audio.m4a")
-                readable = convertOpusToAAC(sourcePath: path, allocateTempFile: {
-                    return copy.path
+                let aac = EngineTempBox.shared.tempFile(fileName: "audio.m4a")
+                converted = aac
+                readable = convertOpusToAAC(sourcePath: file.path, allocateTempFile: {
+                    return aac.path
                 })
             }
             let disposable = (readable
@@ -70,9 +99,14 @@ public enum LuminaMessageAudio {
                     subscriber.putError(.unreadable)
                 }
             })
-            return ActionDisposable {
+            return ActionDisposable { [converted] in
                 disposable.dispose()
-                EngineTempBox.shared.dispose(copy)
+                if let converted {
+                    EngineTempBox.shared.dispose(converted)
+                }
+                // It is read from its path until here.
+                withExtendedLifetime(file) {
+                }
             }
         }
         |> runOn(LuminaMessageAudio.queue)
