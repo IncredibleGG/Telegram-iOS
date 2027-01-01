@@ -515,7 +515,9 @@ final class SpeechModelLibraryTests: XCTestCase {
     func testCallbacksStopAtCancelAndRelease() {
         let fetcher = FakeFetcher()
         let library = self.library(fetcher)
-        for (index, stop) in [{ (request: SpeechModelRequest) in request.cancel() }, { (request: SpeechModelRequest) in request.release() }].enumerated() {
+        // LuminaGram: with the type written out; in one expression with the loop, Xcode 26's compiler doesn't find it.
+        let stops: [(SpeechModelRequest) -> Void] = [{ $0.cancel() }, { $0.release() }]
+        for (index, stop) in stops.enumerated() {
             self.progressValues = []
             let pack = self.record(Int64(10 + index), ["en", "ru", "uk"])
             let request = self.ensure(library, [pack])
