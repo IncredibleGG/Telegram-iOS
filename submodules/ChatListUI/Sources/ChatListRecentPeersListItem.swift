@@ -17,17 +17,18 @@ class ChatListRecentPeersListItem: ListViewItem {
     let theme: PresentationTheme
     let strings: PresentationStrings
     let context: AccountContext
-    let peers: [EnginePeer]
+    // LuminaGram: chat-lock / private folder. Chats to leave out of the row, nil when none are hidden.
+    let hiddenPeerIds: Set<Int64>?
     let peerSelected: (EnginePeer) -> Void
     let peerContextAction: (EnginePeer, ASDisplayNode, ContextGesture?, CGPoint?) -> Void
     
     let header: ListViewItemHeader?
     
-    init(theme: PresentationTheme, strings: PresentationStrings, context: AccountContext, peers: [EnginePeer], peerSelected: @escaping (EnginePeer) -> Void, peerContextAction: @escaping (EnginePeer, ASDisplayNode, ContextGesture?, CGPoint?) -> Void) {
+    init(theme: PresentationTheme, strings: PresentationStrings, context: AccountContext, hiddenPeerIds: Set<Int64>?, peerSelected: @escaping (EnginePeer) -> Void, peerContextAction: @escaping (EnginePeer, ASDisplayNode, ContextGesture?, CGPoint?) -> Void) {
         self.theme = theme
         self.strings = strings
         self.context = context
-        self.peers = peers
+        self.hiddenPeerIds = hiddenPeerIds
         self.peerSelected = peerSelected
         self.peerContextAction = peerContextAction
         self.header = nil
@@ -112,6 +113,11 @@ class ChatListRecentPeersListItemNode: ListViewItemNode {
             
             return (nodeLayout, { [weak self] synchronousLoads in
                 if let strongSelf = self {
+                    // LuminaGram: the row takes its filter when it is made, so other hidden chats need a new one.
+                    if strongSelf.item?.hiddenPeerIds != item.hiddenPeerIds {
+                        strongSelf.peersNode?.removeFromSupernode()
+                        strongSelf.peersNode = nil
+                    }
                     strongSelf.item = item
                     
                     if let _ = updatedTheme {
@@ -124,6 +130,12 @@ class ChatListRecentPeersListItemNode: ListViewItemNode {
                         peersNode = currentPeersNode
                         peersNode.updateThemeAndStrings(theme: item.theme, strings: item.strings)
                     } else {
+                        var peerFilter: ((EnginePeer) -> Bool)?
+                        if let hiddenPeerIds = item.hiddenPeerIds {
+                            peerFilter = { peer in
+                                return !hiddenPeerIds.contains(peer.id.toInt64())
+                            }
+                        }
                         peersNode = ChatListSearchRecentPeersNode(
                             accountPeerId: item.context.account.peerId,
                             stateManager: item.context.account.stateManager,
@@ -143,7 +155,8 @@ class ChatListRecentPeersListItemNode: ListViewItemNode {
                             },
                             isPeerSelected: { _ in
                                 return false
-                            }
+                            },
+                            peerFilter: peerFilter
                         )
                         strongSelf.ready.set(peersNode.isReady)
                         strongSelf.peersNode = peersNode

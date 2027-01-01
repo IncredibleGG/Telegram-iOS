@@ -8,8 +8,8 @@ import SwiftSignalKit
 // across platforms.
 //
 // A locked conversation is taken out of the chat list (ChatListNodeEntries.swift) and out of
-// local chat-list search until the secret code is typed into the ordinary chat-list search
-// field (ChatListSearchContainerNode.swift). Reveal then lasts for the lifetime of the
+// chat-list search (ChatListSearchListPaneNode.swift) until the secret code is typed into the
+// search field (ChatListSearchContainerNode.swift). Reveal then lasts for the lifetime of the
 // process only - it is deliberately NOT persisted, so a restart re-hides everything, exactly
 // like `revealed` on the other two platforms.
 //
@@ -92,6 +92,19 @@ public enum LuminaChatLock {
             return nil
         }
         return Set(locked)
+    }
+
+    // hiddenPeerIdsSnapshot() for a screen that stays open while the folder is revealed or
+    // changed: the current value at once (synchronously, when subscribed to), then a new one
+    // whenever it differs. ChatListSearchContainerNode.swift takes one of these for the whole
+    // search screen, so the Keychain is read once per search and not once per pane or query.
+    public static func hiddenPeerIds(accountManager: AccountManager<TelegramAccountManagerTypes>) -> Signal<Set<Int64>?, NoError> {
+        return Signal<Void, NoError>.single(Void())
+        |> then(changes(accountManager: accountManager))
+        |> map { _ -> Set<Int64>? in
+            return hiddenPeerIdsSnapshot()
+        }
+        |> distinctUntilChanged
     }
 
     // Re-arms the folder for a fresh process. Never called automatically - `revealedFlag`

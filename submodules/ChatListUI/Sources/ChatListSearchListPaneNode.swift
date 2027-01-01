@@ -64,7 +64,7 @@ private enum ChatListRecentEntry: Comparable, Identifiable {
         case popularApps
     }
 
-    case topPeers([EnginePeer], PresentationTheme, PresentationStrings)
+    case topPeers(hiddenPeerIds: Set<Int64>?, PresentationTheme, PresentationStrings)
     case peer(index: Int, peer: RecentlySearchedPeer, Section, PresentationTheme, PresentationStrings, PresentationDateTimeFormat, PresentationPersonNameOrder, PresentationPersonNameOrder, EngineGlobalNotificationSettings, PeerStoryStats?, Bool)
     case footer(PresentationTheme, String)
 
@@ -81,9 +81,9 @@ private enum ChatListRecentEntry: Comparable, Identifiable {
 
     static func ==(lhs: ChatListRecentEntry, rhs: ChatListRecentEntry) -> Bool {
         switch lhs {
-            case let .topPeers(lhsPeers, lhsTheme, lhsStrings):
-                if case let .topPeers(rhsPeers, rhsTheme, rhsStrings) = rhs {
-                    if lhsPeers != rhsPeers {
+            case let .topPeers(lhsHiddenPeerIds, lhsTheme, lhsStrings):
+                if case let .topPeers(rhsHiddenPeerIds, rhsTheme, rhsStrings) = rhs {
+                    if lhsHiddenPeerIds != rhsHiddenPeerIds {
                         return false
                     }
                     if lhsTheme !== rhsTheme {
@@ -147,8 +147,8 @@ private enum ChatListRecentEntry: Comparable, Identifiable {
         openTopAppsInfo: @escaping () -> Void
     ) -> ListViewItem {
         switch self {
-            case let .topPeers(peers, theme, strings):
-                return ChatListRecentPeersListItem(theme: theme, strings: strings, context: context, peers: peers, peerSelected: { peer in
+            case let .topPeers(hiddenPeerIds, theme, strings):
+                return ChatListRecentPeersListItem(theme: theme, strings: strings, context: context, hiddenPeerIds: hiddenPeerIds, peerSelected: { peer in
                     peerSelected(peer, nil, false, .generic)
                 }, peerContextAction: { peer, node, gesture, location in
                     if let peerContextAction = peerContextAction {
@@ -1532,6 +1532,41 @@ private struct ChatListSearchMessagesContext {
     let loadMoreIndex: EngineMessage.Index?
 }
 
+// LuminaGram: chat-lock / private folder (LuminaChatLock.swift). Whether a found message belongs to a chat
+// that is hidden right now. Messages from before a group became a supergroup are listed under the supergroup.
+private func luminaIsHidden(_ message: EngineMessage, hiddenPeerIds: Set<Int64>?) -> Bool {
+    guard let hiddenPeerIds else {
+        return false
+    }
+    var peerId = message.id.peerId
+    if let group = message.peers[peerId] as? TelegramGroup, let migrationReference = group.migrationReference {
+        peerId = migrationReference.peerId
+    }
+    return hiddenPeerIds.contains(peerId.toInt64())
+}
+
+// LuminaGram: chat-lock / private folder. The server does not know about hidden chats, so a whole page of
+// results can belong to them - and a list that stays empty never asks for its next page. In that case the next
+// page is requested right away, as scrolling would do, until there is something to show, nothing is left or ten
+// pages were looked through. With nothing hidden this is exactly one searchMessages call.
+private func luminaSearchMessages(context: AccountContext, location: SearchMessagesLocation, query: String, state: SearchMessagesState?, limit: Int32, hiddenPeerIds: Set<Int64>?, knownMessages: [EngineMessage], remainingPages: Int = 10) -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> {
+    let page = context.engine.messages.searchMessages(location: location, query: query, state: state, limit: limit)
+    if hiddenPeerIds == nil {
+        return page
+    }
+    return page
+    |> mapToSignal { result, updatedState -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> in
+        // Each page comes with all the messages before it.
+        let messages = result.messages.map { EngineMessage($0) }
+        let visibleCount = messages.filter({ !luminaIsHidden($0, hiddenPeerIds: hiddenPeerIds) }).count
+        let knownVisibleCount = knownMessages.filter({ !luminaIsHidden($0, hiddenPeerIds: hiddenPeerIds) }).count
+        if result.completed || remainingPages <= 1 || messages.count <= knownMessages.count || visibleCount > knownVisibleCount {
+            return .single((result, updatedState))
+        }
+        return luminaSearchMessages(context: context, location: location, query: query, state: updatedState, limit: limit, hiddenPeerIds: hiddenPeerIds, knownMessages: messages, remainingPages: remainingPages - 1)
+    }
+}
+
 public enum ChatListSearchContextActionSource {
     case recentPeers(isTopPeer: Bool)
     case recentSearch
@@ -1850,7 +1885,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
     private var refreshGlobalPostSearchStateDisposable: Disposable?
 
-    init(context: AccountContext, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, interaction: ChatListSearchInteraction, key: ChatListSearchPaneKey, peersFilter: ChatListNodePeersFilter, requestPeerType: [ReplyMarkupButtonRequestPeerType]?, excludedPeerIds: Set<EnginePeer.Id>, location: ChatListControllerLocation, communityId: EnginePeer.Id? = nil, searchQuery: Signal<String?, NoError>, searchOptions: Signal<ChatListSearchOptions?, NoError>, navigationController: NavigationController?, parentController: ViewController?, globalPeerSearchContext: GlobalPeerSearchContext?) {
+    init(context: AccountContext, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, interaction: ChatListSearchInteraction, key: ChatListSearchPaneKey, peersFilter: ChatListNodePeersFilter, requestPeerType: [ReplyMarkupButtonRequestPeerType]?, excludedPeerIds: Set<EnginePeer.Id>, location: ChatListControllerLocation, communityId: EnginePeer.Id? = nil, searchQuery: Signal<String?, NoError>, searchOptions: Signal<ChatListSearchOptions?, NoError>, luminaHiddenPeerIds: Signal<Set<Int64>?, NoError>, navigationController: NavigationController?, parentController: ViewController?, globalPeerSearchContext: GlobalPeerSearchContext?) {
         self.context = context
         self.animationCache = animationCache
         self.animationRenderer = animationRenderer
@@ -2214,9 +2249,9 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
         let communityId = self.communityId
 
-        let foundItems: Signal<([ChatListSearchEntry], Bool, String?)?, NoError> = combineLatest(queue: .mainQueue(), searchQuery, self.approvedGlobalPostQueryState.get(), searchOptions, self.searchScopePromise.get(), downloadItems, globalPostSearchStateType, isPremium)
+        let foundItems: Signal<([ChatListSearchEntry], Bool, String?)?, NoError> = combineLatest(queue: .mainQueue(), searchQuery, self.approvedGlobalPostQueryState.get(), searchOptions, self.searchScopePromise.get(), downloadItems, globalPostSearchStateType, isPremium, luminaHiddenPeerIds)
         |> debounceOnMainThread
-        |> mapToSignal { [weak self] query, approvedGlobalPostQueryState, options, searchScope, downloadItems, _, _ -> Signal<([ChatListSearchEntry], Bool, String?)?, NoError> in
+        |> mapToSignal { [weak self] query, approvedGlobalPostQueryState, options, searchScope, downloadItems, _, _, hiddenPeerIds -> Signal<([ChatListSearchEntry], Bool, String?)?, NoError> in
             if query == nil && (options == nil || options?.withUpdatedFolder(nil).isEmpty == true) && [.chats, .topics, .channels, .apps].contains(key) {
                 let _ = currentRemotePeers.swap(nil)
                 return .single(nil)
@@ -2263,6 +2298,10 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
                         let message = item.message
 
+                        if luminaIsHidden(message, hiddenPeerIds: hiddenPeerIds) {
+                            continue
+                        }
+
                         if !queryTokens.isEmpty {
                             if !messageMatchesTokens(message: message, tokens: queryTokens) {
                                 continue
@@ -2295,6 +2334,10 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         existingMessageIds.insert(item.message.id)
 
                         let message = EngineMessage(item.message)
+
+                        if luminaIsHidden(message, hiddenPeerIds: hiddenPeerIds) {
+                            continue
+                        }
 
                         if !queryTokens.isEmpty {
                             if !messageMatchesTokens(message: message, tokens: queryTokens) {
@@ -2956,7 +2999,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                     searchSignals = [context.engine.messages.searchMessages(location: .general(scope: .globalPosts(allowPaidStars: approvedGlobalPostQueryState?.price), groupId: nil, tags: nil, minDate: nil, maxDate: nil, folderId: nil, communityId: nil), query: finalQuery, state: nil, limit: 50)]
                 } else {
                     searchSignals = searchLocations.map { searchLocation in
-                        return context.engine.messages.searchMessages(location: searchLocation, query: finalQuery, state: nil, limit: 50)
+                        return luminaSearchMessages(context: context, location: searchLocation, query: finalQuery, state: nil, limit: 50, hiddenPeerIds: hiddenPeerIds, knownMessages: [])
                     }
                 }
 
@@ -2984,7 +3027,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                                 }
                             }
                             if let _ = searchContext.loadMoreIndex {
-                                return context.engine.messages.searchMessages(location: searchLocations[i], query: finalQuery, state: searchContext.result.state, limit: 80)
+                                return luminaSearchMessages(context: context, location: searchLocations[i], query: finalQuery, state: searchContext.result.state, limit: 80, hiddenPeerIds: hiddenPeerIds, knownMessages: searchContext.result.messages)
                                 |> map { result, updatedState -> ChatListSearchMessagesResult in
                                     return ChatListSearchMessagesResult(query: finalQuery, messages: result.messages.map({ EngineMessage($0) }).sorted(by: { $0.index > $1.index }), readStates: result.readStates.mapValues { EnginePeerReadCounters(state: $0, isMuted: false) }, threadInfo: result.threadInfo, hasMore: !result.completed, totalCount: result.totalCount, state: updatedState)
                                 }
@@ -3137,6 +3180,12 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
                 let filteredPeer: (EnginePeer, EnginePeer) -> Bool = { peer, accountPeer in
                     if excludedPeerIds.contains(peer.id) {
+                        return false
+                    }
+
+                    // LuminaGram: chat-lock / private folder. Left out here, a hidden chat is not counted for the
+                    // section headers and their "show more" either.
+                    if let hiddenPeerIds, hiddenPeerIds.contains(peer.id.toInt64()) {
                         return false
                     }
 
@@ -3488,7 +3537,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                     }
                 }
 
-                if let message = resolvedMessage {
+                if let message = resolvedMessage, !luminaIsHidden(message, hiddenPeerIds: hiddenPeerIds) {
                     var peer = EngineRenderedPeer(message: message)
                     if let group = message.peers[message.id.peerId] as? TelegramGroup, let migrationReference = group.migrationReference {
                         if let channelPeer = message.peers[migrationReference.peerId] {
@@ -3510,6 +3559,10 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                                 continue
                             }
                             existingPostIds.insert(message.id)
+
+                            if luminaIsHidden(message, hiddenPeerIds: hiddenPeerIds) {
+                                continue
+                            }
 
                             let headerId = listMessageDateHeaderId(timestamp: message.timestamp)
                             if firstHeaderId == nil {
@@ -3540,6 +3593,9 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                                 if searchState.deletedMessageIds.contains(message.id) {
                                     continue
                                 } else if message.id.namespace == Namespaces.Message.Cloud && searchState.deletedGlobalMessageIds.contains(message.id.id) {
+                                    continue
+                                }
+                                if luminaIsHidden(message, hiddenPeerIds: hiddenPeerIds) {
                                     continue
                                 }
                                 let headerId = listMessageDateHeaderId(timestamp: message.timestamp)
@@ -3589,10 +3645,16 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
             }
         }
 
-        let foundMessages = searchContexts.get() |> map { searchContexts -> ([EngineMessage], Int32, Bool) in
+        // LuminaGram: chat-lock / private folder. The gallery and the audio player go on to the next result by
+        // themselves, so hidden chats are left out of their list too.
+        let foundMessages = combineLatest(searchContexts.get(), luminaHiddenPeerIds) |> map { searchContexts, hiddenPeerIds -> ([EngineMessage], Int32, Bool) in
             let searchContext = searchContexts[0]
             if let result = searchContext?.result {
-                return (result.messages, result.totalCount, result.hasMore)
+                var messages = result.messages
+                if hiddenPeerIds != nil {
+                    messages.removeAll(where: { luminaIsHidden($0, hiddenPeerIds: hiddenPeerIds) })
+                }
+                return (messages, result.totalCount, result.hasMore)
             } else {
                 return ([], 0, false)
             }
@@ -4240,10 +4302,14 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
         } else if case .apps = key {
             hasRecentPeers = .single(false)
         } else {
-            hasRecentPeers = context.engine.peers.recentPeers()
-            |> map { value -> Bool in
+            hasRecentPeers = combineLatest(context.engine.peers.recentPeers(), luminaHiddenPeerIds)
+            |> map { value, hiddenPeerIds -> Bool in
                 switch value {
                 case let .peers(peers):
+                    if let hiddenPeerIds {
+                        // LuminaGram: chat-lock / private folder. With nobody left to show the row goes away.
+                        return peers.contains(where: { !$0.isDeleted && !hiddenPeerIds.contains($0.id.toInt64()) })
+                    }
                     return !peers.isEmpty
                 case .disabled:
                     return false
@@ -4311,9 +4377,10 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                 }
             },
             presentationDataPromise.get(),
-            context.engine.data.subscribe(TelegramEngine.EngineData.Item.NotificationSettings.Global())
+            context.engine.data.subscribe(TelegramEngine.EngineData.Item.NotificationSettings.Global()),
+            luminaHiddenPeerIds
         )
-        |> mapToSignal { hasRecentPeers, peersAndStories, presentationData, globalNotificationSettings -> Signal<RecentItems, NoError> in
+        |> mapToSignal { hasRecentPeers, peersAndStories, presentationData, globalNotificationSettings, hiddenPeerIds -> Signal<RecentItems, NoError> in
             let (peers, peerStoryStats, requiresPremiumForMessaging, refreshIsPremiumRequiredForMessaging) = peersAndStories
 
             if !refreshIsPremiumRequiredForMessaging.isEmpty {
@@ -4323,7 +4390,7 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
             var entries: [ChatListRecentEntry] = []
             if !peersFilter.contains(.onlyGroups) {
                 if hasRecentPeers {
-                    entries.append(.topPeers([], presentationData.theme, presentationData.strings))
+                    entries.append(.topPeers(hiddenPeerIds: hiddenPeerIds, presentationData.theme, presentationData.strings))
                 }
             }
             var peerIds = Set<EnginePeer.Id>()
@@ -4334,6 +4401,9 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         continue loop
                     }
                     if !doesPeerMatchFilter(peer: EnginePeer(peer), filter: peersFilter) {
+                        continue
+                    }
+                    if let hiddenPeerIds, hiddenPeerIds.contains(peer.id.toInt64()) {
                         continue
                     }
                     peerIds.insert(peer.id)
@@ -4357,15 +4427,30 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                 var peerIds: [EnginePeer.Id]
                 var isExpanded: Bool?
             }
-            let localChannels = isChannelsTabExpandedValue.get()
-            |> mapToSignal { isChannelsTabExpanded -> Signal<LocalChannels, NoError> in
-                return context.engine.messages.getAllLocalChannels(count: isChannelsTabExpanded ? 500 : 5)
+            let localChannels = combineLatest(isChannelsTabExpandedValue.get(), luminaHiddenPeerIds)
+            |> mapToSignal { isChannelsTabExpanded, hiddenPeerIds -> Signal<LocalChannels, NoError> in
+                // LuminaGram: chat-lock / private folder. As many more are asked for as can be hidden, so that the
+                // short list still has its five channels.
+                let count = isChannelsTabExpanded ? 500 : 5
+                return context.engine.messages.getAllLocalChannels(count: count + (hiddenPeerIds?.count ?? 0))
                 |> map { peerIds -> LocalChannels in
+                    var peerIds = peerIds
+                    if let hiddenPeerIds {
+                        peerIds.removeAll(where: { hiddenPeerIds.contains($0.toInt64()) })
+                        peerIds = Array(peerIds.prefix(count))
+                    }
                     return LocalChannels(peerIds: peerIds, isExpanded: isChannelsTabExpanded)
                 }
             }
 
-            let remoteChannels: Signal<RecommendedChannels?, NoError> = context.engine.peers.recommendedChannels(peerId: nil)
+            let remoteChannels: Signal<RecommendedChannels?, NoError> = combineLatest(context.engine.peers.recommendedChannels(peerId: nil), luminaHiddenPeerIds)
+            |> map { remoteChannels, hiddenPeerIds -> RecommendedChannels? in
+                var remoteChannels = remoteChannels
+                if let hiddenPeerIds {
+                    remoteChannels?.channels.removeAll(where: { hiddenPeerIds.contains($0.peer.id.toInt64()) })
+                }
+                return remoteChannels
+            }
 
             let _ = self.context.engine.peers.requestGlobalRecommendedChannelsIfNeeded().startStandalone()
 
@@ -4533,12 +4618,15 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                 var peerIds: [EnginePeer.Id]
                 var isExpanded: Bool?
             }
-            let localApps = isChannelsTabExpandedValue.get()
-            |> mapToSignal { isChannelsTabExpanded -> Signal<LocalApps, NoError> in
+            let localApps = combineLatest(isChannelsTabExpandedValue.get(), luminaHiddenPeerIds)
+            |> mapToSignal { isChannelsTabExpanded, hiddenPeerIds -> Signal<LocalApps, NoError> in
                 return context.engine.peers.recentApps()
                 |> map { peerIds -> LocalApps in
                     var isExpanded: Bool? = isChannelsTabExpanded
                     var peerIds = peerIds
+                    if let hiddenPeerIds {
+                        peerIds.removeAll(where: { hiddenPeerIds.contains($0.toInt64()) })
+                    }
                     if peerIds.count > 5 {
                         if !isChannelsTabExpanded {
                             peerIds = Array(peerIds.prefix(5))
@@ -4550,7 +4638,14 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                 }
             }
 
-            let remoteApps: Signal<[EnginePeer.Id]?, NoError> = context.engine.peers.recommendedAppPeerIds()
+            let remoteApps: Signal<[EnginePeer.Id]?, NoError> = combineLatest(context.engine.peers.recommendedAppPeerIds(), luminaHiddenPeerIds)
+            |> map { remoteApps, hiddenPeerIds -> [EnginePeer.Id]? in
+                var remoteApps = remoteApps
+                if let hiddenPeerIds {
+                    remoteApps?.removeAll(where: { hiddenPeerIds.contains($0.toInt64()) })
+                }
+                return remoteApps
+            }
 
             let _ = self.context.engine.peers.requestRecommendedAppsIfNeeded().startStandalone()
 
