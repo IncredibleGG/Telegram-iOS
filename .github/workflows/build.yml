@@ -1,165 +1,87 @@
 name: iOS Build
 
+# TEST BRANCH ONLY (never merged): runs the speech engine's own host tests with the real models
+# instead of building the app. The file keeps the name of the app workflow because only workflows
+# known on the default branch can be dispatched.
 on:
-  push:
-    branches: [ master ]
-
   workflow_dispatch:
 
 jobs:
   build:
-    # Upstream 13.2 pins Xcode 27.1 (versions.json; the code uses iOS 27.1 SDK API such as
-    # UIView.reservedRegions(kind:), so an older Xcode cannot build it). The macos-26 image stops at
-    # Xcode 26.6 and there is no macos-27 label yet: GitHub ships Xcode 27.x only on the separate
-    # `xcode-27` label (arm64, macOS 27, Xcode 27.0/27.1/27.2 side by side). arm64 is also required by
-    # the wasi-sdk toolchain. The exact-version check below still fails the job within a minute if the
-    # image ever stops carrying Xcode_27.1.app.
     runs-on: xcode-27
+    timeout-minutes: 150
 
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
         with:
           submodules: 'recursive'
-          fetch-depth: '0'
+          fetch-depth: '1'
 
       - name: Set active Xcode path
         run: |
           set -euo pipefail
-          echo "Available Xcodes:"; ls -d /Applications/Xcode*.app || true
-          XCODE_VERSION=$(cat versions.json | python3 -c 'import json,sys;obj=json.load(sys.stdin);print(obj["xcode"]);')
-          echo "Requested Xcode: $XCODE_VERSION"
+          XCODE_VERSION=$(python3 -c 'import json;print(json.load(open("versions.json"))["xcode"])')
           XCODE_APP=""
           for candidate in "/Applications/Xcode_$XCODE_VERSION.app" "/Applications/Xcode_$XCODE_VERSION.0.app"; do
-            if [ -d "$candidate" ]; then
-              XCODE_APP="$candidate"
-              break
-            fi
+            [ -d "$candidate" ] && XCODE_APP="$candidate" && break
           done
-          if [ -z "$XCODE_APP" ]; then
-            # Fail hard. Silently falling back to the image default only fails later in
-            # BuildEnvironment.py (version mismatch) or, worse, builds with the wrong SDK.
-            echo "::error::Requested Xcode $XCODE_VERSION is not installed on this runner image"
-            exit 1
-          fi
+          [ -n "$XCODE_APP" ] || { echo "::error::Xcode $XCODE_VERSION missing"; exit 1; }
           sudo xcode-select -s "$XCODE_APP/Contents/Developer"
-          # Same check BuildEnvironment.py performs: CFBundleShortVersionString of the selected Xcode.
-          ACTUAL_VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$(xcode-select -p)/../Info.plist")
-          if [ "$ACTUAL_VERSION" != "$XCODE_VERSION" ]; then
-            echo "::error::Selected $XCODE_APP reports version $ACTUAL_VERSION, expected $XCODE_VERSION"
-            exit 1
-          fi
           xcodebuild -version
-          df -h / || true
+          sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
 
-      - name: Prepare Metal toolchain
-        # Since Xcode 26 the Metal toolchain is an optional component that lives in a cryptex DMG
-        # whose mount does not survive a reboot. A fresh runner VM remounts it lazily, which races
-        # when bazel starts many MetalCompile actions at once: random shaders die with "cannot
-        # execute tool 'metal' due to missing Metal Toolchain" (upstream 4794457664 hit this in
-        # 2 of 8 builds; they fixed it only in TartBuild.py). Mirror that fix here: mount once,
-        # serially, before bazel runs; download the component if the image lacks it; and fail
-        # hard if the tools still do not run, instead of dying halfway through a 2h build.
-        timeout-minutes: 30
+      - name: Versions of the pinned engine
         run: |
-          set -uo pipefail
-          mount_metal_toolchain() {
-            if [ ! -d /Volumes/MetalToolchainCryptex ]; then
-              METAL_DMG="$(ls -t /System/Library/AssetsV2/com_apple_MobileAsset_MetalToolchain/*.asset/AssetData/Restore/*.dmg 2>/dev/null | head -n 1 || true)"
-              if [ -n "$METAL_DMG" ]; then
-                echo "Mounting $METAL_DMG"
-                hdiutil attach "$METAL_DMG" -mountpoint /Volumes/MetalToolchainCryptex -nobrowse -quiet \
-                  || sudo hdiutil attach "$METAL_DMG" -mountpoint /Volumes/MetalToolchainCryptex -nobrowse -quiet \
-                  || true
-              fi
-            fi
-            # Once mounted, xcrun resolves metallib/air-lld inside the cryptex, but `metal` itself is
-            # shadowed by a stub in XcodeDefault.xctoolchain that only prints the error above, so point
-            # that one name at the real compiler (same as upstream TartBuild.py).
-            METAL_REAL=/Volumes/MetalToolchainCryptex/Metal.xctoolchain/usr/bin/metal
-            if [ -x "$METAL_REAL" ] && ! xcrun metal --version >/dev/null 2>&1; then
-              sudo ln -sf "$METAL_REAL" "$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin/metal" || true
-            fi
-          }
-          metal_ok() {
-            xcrun metal --version && xcrun -f metallib
-          }
-          xcodebuild -showComponent MetalToolchain || true
-          mount_metal_toolchain
-          if ! metal_ok; then
-            echo "Metal toolchain not usable yet; downloading the MetalToolchain component"
-            xcodebuild -downloadComponent MetalToolchain || true
-            mount_metal_toolchain
-          fi
-          if ! metal_ok; then
-            echo "::error::Metal toolchain is not usable (xcrun metal / xcrun -f metallib failed); shader targets would fail mid-build"
-            exit 1
-          fi
+          git submodule status third-party/tinyasr/tinyasr third-party/tinylid/tinylid || true
+          ls -la third-party/tinyasr/tinyasr/models | head -60
+          grep -n -A3 "fn version" third-party/tinyasr/tinyasr/src/lib.rs
 
-      - name: Create canonical source directory
+      - name: Speech engine tests
         run: |
           set -x
-          sudo mkdir -p /Users/Shared
-          cp -R $GITHUB_WORKSPACE /Users/Shared/
-          mv /Users/Shared/$(basename $GITHUB_WORKSPACE) /Users/Shared/telegram-ios
-
-      - name: Build the App
-        run: |
-          set -x
-
-          # source code paths are included in the final binary, so we need to make them stable across builds
-          SOURCE_DIR=/Users/Shared/telegram-ios
-
-          # use canonical bazel root
-          BAZEL_USER_ROOT="/private/var/tmp/_bazel_containerhost"
-
-          cd $SOURCE_DIR
-
-          BUILD_NUMBER_OFFSET="$(cat build_number_offset)"
-
-          export APP_VERSION=$(cat versions.json | python3 -c 'import json,sys;obj=json.load(sys.stdin);print(obj["app"]);')
-          export COMMIT_COUNT=$(git rev-list --count HEAD)
-          export COMMIT_COUNT="$(($COMMIT_COUNT+$BUILD_NUMBER_OFFSET))"
-          export BUILD_NUMBER="$COMMIT_COUNT"
-          echo "BUILD_NUMBER=$(echo $BUILD_NUMBER)" >> $GITHUB_ENV
-          echo "APP_VERSION=$(echo $APP_VERSION)" >> $GITHUB_ENV
-
-          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs
-          # --continueOnError = bazel --keep_going: a failing round reports every independent compile
-          # error at once instead of stopping at the first module (each round is ~70 min). A green
-          # build is unaffected; any error still fails this step.
+          python3 build-system/Make/ImportCertificates.py --path build-system/fake-codesigning/certs || true
           python3 -u build-system/Make/Make.py \
-            --bazelUserRoot="$BAZEL_USER_ROOT" \
-            build \
+            --bazelUserRoot="/private/var/tmp/_bazel_containerhost" \
+            test \
             --configurationPath="build-system/appstore-configuration.json" \
             --codesigningInformationPath=build-system/fake-codesigning \
-            --configuration=release_arm64 \
-            --buildNumber="$BUILD_NUMBER" \
-            --continueOnError
+            --target //submodules/TelegramUI/Components/Chat/ChatInputDictationEngine:ChatInputDictationEngineTests \
+            --target //submodules/TelegramUI/Components/Chat/LuminaSpeechEngine:LuminaSpeechEngineTests
 
-          # collect ipa (bazel-bin is the canonical symlink; the opt-config
-          # directory name under bazel-out is not stable, so glob missed it)
-          OUTPUT_PATH="build/artifacts"
-          rm -rf "$OUTPUT_PATH"
-          mkdir -p "$OUTPUT_PATH"
-          if [ -f bazel-bin/Telegram/Telegram.ipa ]; then
-            cp bazel-bin/Telegram/Telegram.ipa "$OUTPUT_PATH/"
-          else
-            cp "$(find -L bazel-out -type f -name Telegram.ipa -path '*/bin/Telegram/*' | head -1)" "$OUTPUT_PATH/"
-          fi
-          ls -la "$OUTPUT_PATH/"
+      - name: Use a simulator this machine has
+        if: always()
+        run: |
+          set -euo pipefail
+          xcrun simctl list runtimes | tail -20
+          OS=$(xcrun simctl list runtimes -j | python3 -c "import json,sys; r=[x for x in json.load(sys.stdin)['runtimes'] if x.get('isAvailable') and x['identifier'].split('.')[-1].startswith('iOS-')]; r.sort(key=lambda x:[int(p) for p in x['version'].split('.')]); print('.'.join(r[-1]['version'].split('.')[:2]))")
+          NAME=$(xcrun simctl list devicetypes | grep -oE '^iPhone 17( Pro)?' | head -1)
+          echo "simulator: $NAME / $OS"
+          F=submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode/BUILD
+          grep -n -A4 "ios_test_runner(" $F
+          sed -i '' -E "s/^( +)os_version = \"[0-9.]+\"/\1os_version = \"$OS\"/; s/^( +)device_type = \"[^\"]+\"/\1device_type = \"$NAME\"/" $F
+          grep -n -A4 "ios_test_runner(" $F
 
-          # collect dsym (best-effort)
-          mkdir -p build/DSYMs
-          cp -R bazel-bin/Telegram/*.dSYM build/DSYMs/ 2>/dev/null || true
-          zip -r "./$OUTPUT_PATH/Telegram.DSYMs.zip" build/DSYMs 1>/dev/null 2>&1 || true
+      - name: Composer tests (dictation live model)
+        if: always()
+        run: |
+          set -x
+          python3 -u build-system/Make/Make.py \
+            --bazelUserRoot="/private/var/tmp/_bazel_containerhost" \
+            test \
+            --configurationPath="build-system/appstore-configuration.json" \
+            --codesigningInformationPath=build-system/fake-codesigning \
+            --target //submodules/TelegramUI/Components/Chat/ChatTextInputPanelNode:ChatTextInputPanelNodeTests
 
-      - name: Upload unsigned IPA
-        uses: actions/upload-artifact@v4
+      - name: Collect the test log
+        if: always()
+        run: |
+          mkdir -p out
+          find -L bazel-testlogs -name "test.log" -maxdepth 12 2>/dev/null | while read -r f; do cp "$f" "out/$(echo "$f" | tr '/' '_')"; done || true
+          tail -c 60000 out/*.log 2>/dev/null | grep -E "Test Case|error:|failed|passed|Executed" | tail -200 || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: LuminaGram-iOS-unsigned
-          path: |
-            /Users/Shared/telegram-ios/build/artifacts/Telegram.ipa
-            /Users/Shared/telegram-ios/build/artifacts/Telegram.DSYMs.zip
-          if-no-files-found: error
-
-# re-register 2026-09-09T14:17:22Z
+          name: engine-test-logs
+          path: out
+          if-no-files-found: warn
