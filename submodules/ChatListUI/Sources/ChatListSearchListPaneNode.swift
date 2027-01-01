@@ -1548,13 +1548,12 @@ private func luminaIsHidden(_ message: EngineMessage, hiddenPeerIds: Set<Int64>?
 // LuminaGram: chat-lock / private folder. The server does not know about hidden chats, so a whole page of
 // results can belong to them - and a list that stays empty never asks for its next page. In that case the next
 // page is requested right away, as scrolling would do, until there is something to show, nothing is left or ten
-// pages were looked through. With nothing hidden this is exactly one searchMessages call.
-private func luminaSearchMessages(context: AccountContext, location: SearchMessagesLocation, query: String, state: SearchMessagesState?, limit: Int32, hiddenPeerIds: Set<Int64>?, knownMessages: [EngineMessage], remainingPages: Int = 10) -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> {
-    let page = context.engine.messages.searchMessages(location: location, query: query, state: state, limit: limit)
+// pages were looked through. With nothing hidden this is exactly one call of loadPage.
+private func luminaSearchMessages(state: SearchMessagesState?, hiddenPeerIds: Set<Int64>?, knownMessages: [EngineMessage], remainingPages: Int = 10, loadPage: @escaping (SearchMessagesState?) -> Signal<(SearchMessagesResult, SearchMessagesState), NoError>) -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> {
     if hiddenPeerIds == nil {
-        return page
+        return loadPage(state)
     }
-    return page
+    return loadPage(state)
     |> mapToSignal { result, updatedState -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> in
         // Each page comes with all the messages before it.
         let messages = result.messages.map { EngineMessage($0) }
@@ -1563,7 +1562,7 @@ private func luminaSearchMessages(context: AccountContext, location: SearchMessa
         if result.completed || remainingPages <= 1 || messages.count <= knownMessages.count || visibleCount > knownVisibleCount {
             return .single((result, updatedState))
         }
-        return luminaSearchMessages(context: context, location: location, query: query, state: updatedState, limit: limit, hiddenPeerIds: hiddenPeerIds, knownMessages: messages, remainingPages: remainingPages - 1)
+        return luminaSearchMessages(state: updatedState, hiddenPeerIds: hiddenPeerIds, knownMessages: messages, remainingPages: remainingPages - 1, loadPage: loadPage)
     }
 }
 
@@ -2910,7 +2909,9 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
 
             let foundPublicMessages: Signal<([FoundRemoteMessages], Bool), NoError>
             if key == .chats || key == .publicPosts, !peersFilter.contains(.onlyLocationResults), let query, query.hasPrefix("#") {
-                let searchSignal = context.engine.messages.searchHashtagPosts(hashtag: finalQuery, state: nil, limit: 10)
+                let searchSignal = luminaSearchMessages(state: nil, hiddenPeerIds: hiddenPeerIds, knownMessages: [], loadPage: { state in
+                    return context.engine.messages.searchHashtagPosts(hashtag: finalQuery, state: state, limit: 10)
+                })
 
                 let loadMore: Signal<([FoundRemoteMessages], Bool), NoError>
                 if key == .publicPosts {
@@ -2919,7 +2920,9 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         let i = 0
                         if let searchContext = searchContexts[i], searchContext.result.hasMore {
                             if let _ = searchContext.loadMoreIndex {
-                                return context.engine.messages.searchHashtagPosts(hashtag: finalQuery, state: searchContext.result.state, limit: 80)
+                                return luminaSearchMessages(state: searchContext.result.state, hiddenPeerIds: hiddenPeerIds, knownMessages: searchContext.result.messages, loadPage: { state in
+                                    return context.engine.messages.searchHashtagPosts(hashtag: finalQuery, state: state, limit: 80)
+                                })
                                 |> map { result, updatedState -> ChatListSearchMessagesResult in
                                     return ChatListSearchMessagesResult(query: finalQuery, messages: result.messages.map({ EngineMessage($0) }).sorted(by: { $0.index > $1.index }), readStates: result.readStates.mapValues { EnginePeerReadCounters(state: $0, isMuted: false) }, threadInfo: result.threadInfo, hasMore: !result.completed, totalCount: result.totalCount, state: updatedState)
                                 }
@@ -2960,7 +2963,8 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                         let foundMessages = result.0
                         let messages: [EngineMessage]
                         if key == .chats {
-                            messages = foundMessages.messages.prefix(3).map { EngineMessage($0) }
+                            // LuminaGram: chat-lock / private folder. Hidden posts do not use up one of the three places.
+                            messages = foundMessages.messages.filter({ !luminaIsHidden(EngineMessage($0), hiddenPeerIds: hiddenPeerIds) }).prefix(3).map { EngineMessage($0) }
                         } else {
                             messages = foundMessages.messages.map { EngineMessage($0) }
                         }
@@ -3002,7 +3006,9 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                     searchSignals = [context.engine.messages.searchMessages(location: .general(scope: .globalPosts(allowPaidStars: approvedGlobalPostQueryState?.price), groupId: nil, tags: nil, minDate: nil, maxDate: nil, folderId: nil, communityId: nil), query: finalQuery, state: nil, limit: 50)]
                 } else {
                     searchSignals = searchLocations.map { searchLocation in
-                        return luminaSearchMessages(context: context, location: searchLocation, query: finalQuery, state: nil, limit: 50, hiddenPeerIds: hiddenPeerIds, knownMessages: [])
+                        return luminaSearchMessages(state: nil, hiddenPeerIds: hiddenPeerIds, knownMessages: [], loadPage: { state in
+                            return context.engine.messages.searchMessages(location: searchLocation, query: finalQuery, state: state, limit: 50)
+                        })
                     }
                 }
 
@@ -3030,7 +3036,9 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
                                 }
                             }
                             if let _ = searchContext.loadMoreIndex {
-                                return luminaSearchMessages(context: context, location: searchLocations[i], query: finalQuery, state: searchContext.result.state, limit: 80, hiddenPeerIds: hiddenPeerIds, knownMessages: searchContext.result.messages)
+                                return luminaSearchMessages(state: searchContext.result.state, hiddenPeerIds: hiddenPeerIds, knownMessages: searchContext.result.messages, loadPage: { state in
+                                    return context.engine.messages.searchMessages(location: searchLocations[i], query: finalQuery, state: state, limit: 80)
+                                })
                                 |> map { result, updatedState -> ChatListSearchMessagesResult in
                                     return ChatListSearchMessagesResult(query: finalQuery, messages: result.messages.map({ EngineMessage($0) }).sorted(by: { $0.index > $1.index }), readStates: result.readStates.mapValues { EnginePeerReadCounters(state: $0, isMuted: false) }, threadInfo: result.threadInfo, hasMore: !result.completed, totalCount: result.totalCount, state: updatedState)
                                 }
