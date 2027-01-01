@@ -46,12 +46,12 @@ public enum LuminaKeychain {
             let updateAttributes: [String: Any] = [
                 kSecValueData as String: data
             ]
-            return SecItemUpdate(query as CFDictionary, updateAttributes as CFDictionary) == errSecSuccess
+            return self.write(key) { SecItemUpdate(query as CFDictionary, updateAttributes as CFDictionary) == errSecSuccess }
         } else {
             var addQuery = query
             addQuery[kSecValueData as String] = data
             addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-            return SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess
+            return self.write(key) { SecItemAdd(addQuery as CFDictionary, nil) == errSecSuccess }
         }
     }
 
@@ -70,8 +70,25 @@ public enum LuminaKeychain {
 
     @discardableResult
     public static func delete(_ key: String) -> Bool {
-        let status = SecItemDelete(self.query(for: key) as CFDictionary)
-        return status == errSecSuccess || status == errSecItemNotFound
+        return self.write(key) {
+            let status = SecItemDelete(self.query(for: key) as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+    }
+
+    // The chat-lock code is stored on every keystroke (LuminaPrivacySettingsController.swift). What is
+    // hidden does not depend on its text, only on whether there is one, so that is what LuminaChatLock
+    // is told about. Every other key is simply written.
+    private static func write(_ key: String, _ body: () -> Bool) -> Bool {
+        guard key == LuminaKeychainKey.chatLockCode else {
+            return body()
+        }
+        let hadSecretCode = LuminaChatLock.hasSecretCode()
+        let result = body()
+        if LuminaChatLock.hasSecretCode() != hadSecretCode {
+            LuminaChatLock.secretCodeSetOrCleared()
+        }
+        return result
     }
 
     // MARK: Binary items (LuminaGram AdShield key)

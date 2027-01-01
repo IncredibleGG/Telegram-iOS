@@ -123,6 +123,15 @@ public enum LuminaChatLock {
         return Set(settings.lockedChats)
     }
 
+    // Called by LuminaKeychain when a secret code was set for the first time or cleared (not when
+    // it was replaced): locked chats are hidden only while there is one, so whatever listens to
+    // changes() has to look again.
+    static func secretCodeSetOrCleared() {
+        Queue.mainQueue().async {
+            changesPipe.putNext(())
+        }
+    }
+
     // Re-arms the folder for a fresh process. Never called automatically - `revealedFlag`
     // simply starts false on every launch, which is the re-arm.
     public static func reveal() {
@@ -178,9 +187,10 @@ public enum LuminaChatLock {
     }
 
     // Fires when the locked set changes (lock/unlock, from any device state restore) OR the
-    // reveal flag changes. ChatListNode.swift subscribes to this once to know when to
-    // recompute chatListNodeEntriesForView(); everything else (the predicate above) is read
-    // fresh on every call, so this signal only needs to say "something changed", never what.
+    // reveal flag changes OR a secret code is set or cleared. ChatListNode.swift subscribes to
+    // this once to know when to recompute chatListNodeEntriesForView(); everything else (the
+    // predicate above) is read fresh on every call, so this signal only needs to say "something
+    // changed", never what.
     //
     // ensureSubscribed(accountManager:) is called lazily here too (mirroring
     // LuminaSettingsCache's own contract) so that a caller who only ever calls changes() -
