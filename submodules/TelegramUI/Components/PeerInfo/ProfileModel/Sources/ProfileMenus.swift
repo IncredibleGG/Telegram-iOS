@@ -152,6 +152,8 @@ public enum ProfileMenuItemKind: Equatable {
     case mute
     case stopBot
     case addToGroup
+    /// LuminaGram's rows, which the page hides too.
+    case lumina(ProfileLuminaRow)
 }
 
 public struct ProfileMenuItem: Equatable {
@@ -457,7 +459,8 @@ public func profileChatPreviewMenu(peerId: Int64, isRecommended: Bool, isChannel
 /// what it hides from the header leads, then the bot's More menu, in its own order. Message, when the button opens the
 /// bot's app instead; Mute (the header's mute menu) or Unmute; Stop Bot while the header offers it (a blocked bot's
 /// button is Restart); Add to Group when the bot works with groups.
-public func profileWidgetPageMenu(buttons: [ProfileButtonKind], notification: ProfileNotificationState, moreMenu: ProfileMoreMenuInput, buttonOpensApp: Bool, canAddToGroup: Bool) -> [ProfileMenuEntry] {
+/// LuminaGram: our rows, which it hides too, come before the More menu, whose last items delete.
+public func profileWidgetPageMenu(buttons: [ProfileButtonKind], notification: ProfileNotificationState, moreMenu: ProfileMoreMenuInput, buttonOpensApp: Bool, canAddToGroup: Bool, lumina: ProfileLuminaFacts = ProfileLuminaFacts()) -> [ProfileMenuEntry] {
     var hidden: [ProfileMenuEntry] = []
     if buttonOpensApp {
         hidden.append(entry(.message, .openChat))
@@ -474,10 +477,7 @@ public func profileWidgetPageMenu(buttons: [ProfileButtonKind], notification: Pr
         hidden.append(entry(.addToGroup, .addBotToGroup))
     }
     let more = profileUserMoreMenu(moreMenu)
-    if hidden.isEmpty || more.isEmpty {
-        return hidden + more
-    }
-    return hidden + [.separator] + more
+    return Array([hidden, lumina.menuEntries, more].filter { !$0.isEmpty }.joined(separator: [.separator]))
 }
 
 /// The bot's profile page's next poll of the bot's shared state (`bots.getProfileWidgetPublicData`; the bot-profile

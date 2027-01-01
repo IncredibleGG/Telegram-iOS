@@ -175,6 +175,16 @@ final class ProfileScreenComponent: Component {
             return "scam"
         case .channelDescription:
             return "description"
+        case .lumina(.hiddenPhone):
+            return "phone"
+        case .lumina(.registration):
+            return "lumina.registration"
+        case .lumina(.id):
+            return "lumina.id"
+        case .lumina(.privateNote):
+            return "lumina.privateNote"
+        case .lumina(.created):
+            return "lumina.created"
         }
     }
 
@@ -352,6 +362,14 @@ final class ProfileScreenComponent: Component {
             case .scamGroupWarning:
                 label = strings.Channel_Info_Description
                 value = strings.GroupInfo_ScamGroupWarning
+            case let .lumina(luminaRow):
+                label = luminaRow.label(strings: strings)
+                value = luminaRow.value
+                let attributes = ProfileInfoCardView.valueAttributes(color: luminaRow.isAccented ? colors.accentAction : colors.value)
+                valueText = NSAttributedString(string: value, attributes: attributes)
+                if case .privateNote = luminaRow {
+                    collapse = ProfileInfoCardView.Collapse(collapsedValue: NSAttributedString(string: trimToLineCount(value, lineCount: 3), attributes: attributes), isExpanded: textContext.expandedRowIds.contains(rowId), moreTitle: strings.PeerInfo_BioExpand)
+                }
             case .businessHours, .location:
                 // Rows drawn by views of their own; the row keeps its tap, menu and highlight.
                 guard let custom = textContext.customRows[rowId] else {
@@ -442,6 +460,8 @@ final class ProfileScreenComponent: Component {
             switch card {
             case .unofficialWarning:
                 result.append(("unofficialWarning", .unofficialWarning(text: strings.PeerInfo_UnofficialSecurityRisk(peerName).string)))
+            case .luminaLookalikeNameWarning:
+                result.append(("lumina.lookalikeNameWarning", .unofficialWarning(text: ProfileLuminaFacts.lookalikeNameWarning)))
             case let .calls(entries):
                 if let titleTimestamp = profileCallsTitleTimestamp(entries) {
                     let lines = entries.map { entry in
@@ -1177,6 +1197,7 @@ final class ProfileScreenComponent: Component {
                 self.snapshot = ProfileSnapshot(data: data, context: context, presentationData: component.presentationData, isOpenedFromChat: component.isOpenedFromChat, sharedMediaFromForumTopic: self.controller?.sharedMediaFromForumTopic, videoCallsEnabled: availableSize.width > 320.0, callEntries: component.callEntries, reaction: component.reaction, accountIsFromUS: component.accountIsFromUS, thread: self.controller?.actionEnvironment.thread, channelBoostLevel: self.controller?.actionEnvironment.channelBoostStatus?.level, isMyProfile: data.peer?.id == context.account.peerId && profileEntryIsMyProfile(self.controller?.entry ?? .generic), canTranslateText: { text in
                     return canTranslateText(context: context, text: text, showTranslate: translationSettings.showTranslate, showTranslateIfTopical: false, ignoredLanguages: translationSettings.ignoredLanguages).canTranslate
                 })
+                self.snapshot?.applyLumina(data: data, presentationData: component.presentationData)
             } else {
                 self.snapshot = nil
             }

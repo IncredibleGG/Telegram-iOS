@@ -7,6 +7,26 @@ the debug page is armed; a bot not cached yet opens on today's screen). The serv
 (`ios_killswitch_disable_profile_v2`) still switches it all off (`ProfileV2Killswitch.opensProfileV2`, `profileScreenRoute` in the factory, read at every open). Turn the flag
 on before checking anything here on a simulator or device.
 
+## LuminaGram's hooks (check them after every upstream merge)
+
+Today's screen has our rows in `PeerInfoScreen/Sources/PeerInfoProfileItems.swift` (grep `LuminaGram`). This screen has
+the same ones: a bot with a widget page opens here for everyone, and the rest would when Profile v2 is turned on.
+- **Rows** (`ProfileLuminaRow`): when the account was registered, its number (a tap copies it), the private note (a tap
+  opens it), when a group or a channel was created.
+  - What they are and where they go: `ProfileModel/Sources/ProfileLumina.swift`, with a line each in `profileContent`,
+    `profileGroupContent`, `profileChannelContent` and `profileRowInteraction` (`Tests/ProfileLuminaTests.swift`).
+  - Their texts, from the screen's data and under our settings' switches: `Sources/ProfileLuminaFacts.swift`, applied
+    right after `ProfileScreenComponent` makes its snapshot; drawn in its `rowId` and `infoRows`.
+  - What a tap does: `Sources/Actions/ProfileLuminaHandler.swift`. `ProfileScreen` registers it and lays out again when
+    our settings change.
+- **The look-alike name warning**: a leading card (`leadingCards`).
+- **A widget page** shows neither rows nor cards: its ⋯ menu has the rows (`profileWidgetPageMenu(lumina:)`), and the
+  warning is over the widget, under the name (`ProfileWidgetPage.update(luminaWarning:)`).
+- **The account's own number**, hidden by our switch: My Profile's row, the edit page (`ProfileMyProfileEditPage`) and
+  Settings v2's status line.
+- **Missing in Settings v2**: the LuminaGram entry, the only way into our settings (today's: `.luminaGram` in
+  `PeerInfoSettingsItems.swift`). Add it before Settings v2 is on for anyone.
+
 ## The page core (2026-11-20)
 
 The page every profile-like screen shares lives in `Sources/PageCore/`, out of the profile's screen view, so the

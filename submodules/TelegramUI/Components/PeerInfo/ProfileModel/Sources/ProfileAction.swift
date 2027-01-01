@@ -257,4 +257,6 @@ public enum ProfileAction: Equatable {
     case copyLocation
     /// A link in the verification footer.
     case openVerificationLink(String)
+    /// LuminaGram's rows.
+    case lumina(ProfileLuminaAction)
 }

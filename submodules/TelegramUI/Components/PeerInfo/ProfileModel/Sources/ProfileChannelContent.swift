@@ -50,7 +50,8 @@ func profileChannelContent(_ s: ProfileSnapshot, channel: ProfileChannelSnapshot
     if channel.showsCommunityCard {
         leadingCards.append(.community)
     }
-    var infoRows: [ProfileInfoRow] = []
+    // LuminaGram: our rows are the first, as today's.
+    var infoRows: [ProfileInfoRow] = s.lumina.infoRows
     if let link = channel.link, !link.main.isEmpty {
         infoRows.append(.groupLink(main: link.main, additional: link.additional))
     }
