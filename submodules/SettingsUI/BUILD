@@ -99,6 +99,8 @@ swift_library(
         "//submodules/TranslateUI:TranslateUI",
         "//submodules/TelegramUI/Components/Chat/ChatInputDictation",
         "//submodules/TelegramUI/Components/Chat/ChatInputDictationEngine",
+        # LuminaGram: the models of our own voice-to-text, for the list of its languages.
+        "//submodules/TelegramUI/Components/Chat/LuminaSpeechEngine",
         "//submodules/TelegramUI/Components/Settings/SpeechToTextSettingsScreen",
         "//submodules/QrCodeUI:QrCodeUI",
         "//submodules/AnimatedStickerNode:AnimatedStickerNode",

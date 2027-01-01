@@ -8,9 +8,11 @@ import TelegramUIPreferences
 import ItemListUI
 import PresentationDataUtils
 import AccountContext
+import TelegramStringFormatting
+import LuminaSpeechEngine
 
 // LuminaGram: the "Voice & Media" settings sub-controller - live toggles for every field
-// LuminaSettings.swift already seeded under its "Voice & Media" section (sttAutoPipeline,
+// LuminaSettings.swift already seeded under its "Voice & Media" section (sttEngine, sttAutoPipeline,
 // autoTranslateTranscript, reverseVoice, ocrTranslate, keepOriginalFilename,
 // autoPauseBackgroundVideo, saveMediaToLuminaAlbum). Structured exactly like
 // ArchiveSettingsController.swift: presentationData + a live settings signal combined into
@@ -23,6 +25,7 @@ import AccountContext
 private final class LuminaVoiceMediaSettingsControllerArguments {
     let context: AccountContext
     let pushController: (ViewController) -> Void
+    let updateSttEngine: (LuminaSttEngine) -> Void
     let updateSttAutoPipeline: (Bool) -> Void
     let updateAutoTranslateTranscript: (Bool) -> Void
     let updateReverseVoice: (Bool) -> Void
@@ -39,6 +42,7 @@ private final class LuminaVoiceMediaSettingsControllerArguments {
     init(
         context: AccountContext,
         pushController: @escaping (ViewController) -> Void,
+        updateSttEngine: @escaping (LuminaSttEngine) -> Void,
         updateSttAutoPipeline: @escaping (Bool) -> Void,
         updateAutoTranslateTranscript: @escaping (Bool) -> Void,
         updateReverseVoice: @escaping (Bool) -> Void,
@@ -54,6 +58,7 @@ private final class LuminaVoiceMediaSettingsControllerArguments {
     ) {
         self.context = context
         self.pushController = pushController
+        self.updateSttEngine = updateSttEngine
         self.updateSttAutoPipeline = updateSttAutoPipeline
         self.updateAutoTranslateTranscript = updateAutoTranslateTranscript
         self.updateReverseVoice = updateReverseVoice
@@ -70,6 +75,7 @@ private final class LuminaVoiceMediaSettingsControllerArguments {
 }
 
 private enum LuminaVoiceMediaSection: Int32 {
+    case voiceEngine
     case voice
     case reverseVoice
     case ocr
@@ -80,6 +86,11 @@ private enum LuminaVoiceMediaSection: Int32 {
 
 private enum LuminaVoiceMediaEntry: ItemListNodeEntry {
     case voiceHeader
+    case voiceEngine(LuminaSttEngine, isSelected: Bool)
+    case voiceEngineFooter
+
+    /// How many models are on the device, and the bytes they take.
+    case voiceLanguages(count: Int, size: Int64)
     case sttAutoPipeline(Bool)
     case autoTranslateTranscript(Bool)
     case voiceFooter
@@ -111,7 +122,9 @@ private enum LuminaVoiceMediaEntry: ItemListNodeEntry {
 
     var section: ItemListSectionId {
         switch self {
-        case .voiceHeader, .sttAutoPipeline, .autoTranslateTranscript, .voiceFooter:
+        case .voiceHeader, .voiceEngine, .voiceEngineFooter:
+            return LuminaVoiceMediaSection.voiceEngine.rawValue
+        case .voiceLanguages, .sttAutoPipeline, .autoTranslateTranscript, .voiceFooter:
             return LuminaVoiceMediaSection.voice.rawValue
         case .reverseVoiceHeader, .reverseVoice, .reverseVoiceCompose, .reverseVoiceFooter:
             return LuminaVoiceMediaSection.reverseVoice.rawValue
@@ -129,29 +142,33 @@ private enum LuminaVoiceMediaEntry: ItemListNodeEntry {
     var stableId: Int32 {
         switch self {
         case .voiceHeader: return 0
-        case .sttAutoPipeline: return 1
-        case .autoTranslateTranscript: return 2
-        case .voiceFooter: return 3
-        case .reverseVoiceHeader: return 4
-        case .reverseVoice: return 5
-        case .reverseVoiceCompose: return 6
-        case .reverseVoiceFooter: return 7
-        case .ocrHeader: return 8
-        case .ocrTranslate: return 9
-        case .ocrFooter: return 10
-        case .mediaHeader: return 11
-        case .keepOriginalFilename: return 12
-        case .autoPauseBackgroundVideo: return 13
-        case .saveMediaToLuminaAlbum: return 14
-        case .swipeVideoPip: return 15
-        case .mediaFooter: return 16
-        case .photosHeader: return 17
-        case .photoQuality: return 18
-        case .sendLargePhotos: return 19
-        case .photosFooter: return 20
-        case .transfersHeader: return 21
-        case .transferBoost: return 22
-        case .transfersFooter: return 23
+        case .voiceEngine(.tinyasr, _): return 1
+        case .voiceEngine(.apple, _): return 2
+        case .voiceEngineFooter: return 3
+        case .voiceLanguages: return 4
+        case .sttAutoPipeline: return 5
+        case .autoTranslateTranscript: return 6
+        case .voiceFooter: return 7
+        case .reverseVoiceHeader: return 8
+        case .reverseVoice: return 9
+        case .reverseVoiceCompose: return 10
+        case .reverseVoiceFooter: return 11
+        case .ocrHeader: return 12
+        case .ocrTranslate: return 13
+        case .ocrFooter: return 14
+        case .mediaHeader: return 15
+        case .keepOriginalFilename: return 16
+        case .autoPauseBackgroundVideo: return 17
+        case .saveMediaToLuminaAlbum: return 18
+        case .swipeVideoPip: return 19
+        case .mediaFooter: return 20
+        case .photosHeader: return 21
+        case .photoQuality: return 22
+        case .sendLargePhotos: return 23
+        case .photosFooter: return 24
+        case .transfersHeader: return 25
+        case .transferBoost: return 26
+        case .transfersFooter: return 27
         }
     }
 
@@ -164,6 +181,33 @@ private enum LuminaVoiceMediaEntry: ItemListNodeEntry {
         switch self {
         case .voiceHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: LuminaL10n.tr("VOICE-TO-TEXT"), sectionId: self.section)
+        case let .voiceEngine(engine, isSelected):
+            let title: String
+            let subtitle: String
+            switch engine {
+            case .tinyasr:
+                title = "TinyASR"
+                let languages = LuminaSpeechManifest.recognizers.reduce(0) { $0 + LuminaSpeechManifest.heardLabels(of: $1).count }
+                subtitle = String(format: LuminaL10n.tr("Recommended · %@ languages"), "\(languages)")
+            case .apple:
+                title = "Apple Speech"
+                subtitle = LuminaL10n.tr("Languages set up for dictation")
+            }
+            return ItemListCheckboxItem(presentationData: presentationData, title: title, subtitle: subtitle, style: .left, checked: isSelected, zeroSeparatorInsets: false, sectionId: self.section, action: {
+                arguments.updateSttEngine(engine)
+            })
+        case .voiceEngineFooter:
+            return ItemListTextItem(presentationData: presentationData, text: .plain(LuminaL10n.tr("Turns voice and video messages into text on this device, for free. Your audio is never uploaded.")), sectionId: self.section)
+        case let .voiceLanguages(count, size):
+            let label: String
+            if count == 0 {
+                label = LuminaL10n.tr("None yet")
+            } else {
+                label = "\(count) · \(dataSizeString(size, formatting: DataSizeStringFormatting(strings: presentationData.strings, decimalSeparator: presentationData.dateTimeFormat.decimalSeparator)))"
+            }
+            return ItemListDisclosureItem(presentationData: presentationData, title: LuminaL10n.tr("Downloaded Languages"), label: label, sectionId: self.section, style: .blocks, action: {
+                arguments.pushController(luminaSpeechLanguagesController(context: arguments.context))
+            })
         case let .sttAutoPipeline(value):
             return ItemListSwitchItem(presentationData: presentationData, title: LuminaL10n.tr("Auto-transcribe in translated chats"), value: value, sectionId: self.section, style: .blocks, updated: { value in
                 arguments.updateSttAutoPipeline(value)
@@ -173,7 +217,7 @@ private enum LuminaVoiceMediaEntry: ItemListNodeEntry {
                 arguments.updateAutoTranslateTranscript(value)
             })
         case .voiceFooter:
-            return ItemListTextItem(presentationData: presentationData, text: .plain(LuminaL10n.tr("Transcribe a voice message from its context menu. Runs fully on-device with Apple's Speech framework - never sent to a server. \"Auto-transcribe\" also runs this automatically for incoming voice notes in chats you already have translation on for.")), sectionId: self.section)
+            return ItemListTextItem(presentationData: presentationData, text: .plain(LuminaL10n.tr("Tap the button on a voice or video message, or choose Transcribe from its menu. Auto-transcribe does it by itself for incoming voice messages in chats with translation on, once their language is downloaded. Translating sends only the text, never the audio, to your translation provider.")), sectionId: self.section)
         case .reverseVoiceHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: LuminaL10n.tr("REVERSE VOICE (EXPERIMENTAL)"), sectionId: self.section)
         case let .reverseVoice(value):
@@ -238,9 +282,13 @@ private enum LuminaVoiceMediaEntry: ItemListNodeEntry {
     }
 }
 
-private func luminaVoiceMediaSettingsControllerEntries(settings: LuminaSettings) -> [LuminaVoiceMediaEntry] {
+private func luminaVoiceMediaSettingsControllerEntries(settings: LuminaSettings, models: [LuminaSpeechModel]) -> [LuminaVoiceMediaEntry] {
     return [
         .voiceHeader,
+        .voiceEngine(.tinyasr, isSelected: settings.voiceToTextEngine == .tinyasr),
+        .voiceEngine(.apple, isSelected: settings.voiceToTextEngine == .apple),
+        .voiceEngineFooter,
+        .voiceLanguages(count: models.count, size: models.reduce(Int64(0)) { $0 + $1.rawSize }),
         .sttAutoPipeline(settings.sttAutoPipeline),
         .autoTranslateTranscript(settings.autoTranslateTranscript),
         .voiceFooter,
@@ -275,6 +323,13 @@ public func luminaVoiceMediaSettingsController(context: AccountContext) -> ViewC
         context: context,
         pushController: { c in
             pushControllerImpl?(c)
+        },
+        updateSttEngine: { value in
+            let _ = updateLuminaSettingsInteractively(accountManager: context.sharedContext.accountManager, { settings in
+                var settings = settings
+                settings.sttEngine = value.rawValue
+                return settings
+            }).start()
         },
         updateSttAutoPipeline: { value in
             let _ = updateLuminaSettingsInteractively(accountManager: context.sharedContext.accountManager, { settings in
@@ -378,13 +433,14 @@ public func luminaVoiceMediaSettingsController(context: AccountContext) -> ViewC
 
     let signal = combineLatest(
         context.sharedContext.presentationData,
-        context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.luminaSettings])
+        context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.luminaSettings]),
+        luminaSpeechModels()
     )
     |> deliverOnMainQueue
-    |> map { presentationData, sharedData -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, sharedData, models -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.luminaSettings]?.get(LuminaSettings.self) ?? .defaultSettings
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(LuminaL10n.tr("Voice & Media")), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: luminaVoiceMediaSettingsControllerEntries(settings: settings), style: .blocks, animateChanges: true)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: luminaVoiceMediaSettingsControllerEntries(settings: settings, models: models.downloaded + models.sharedWithDictation), style: .blocks, animateChanges: true)
         return (controllerState, (listState, arguments))
     }
 

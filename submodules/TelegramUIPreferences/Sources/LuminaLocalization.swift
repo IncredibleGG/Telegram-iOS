@@ -34,6 +34,27 @@ public enum LuminaL10n {
         return s
     }
 
+    /// The language that tr(_:) answers in, as a code: that of the interface if
+    /// there is a table for it, English otherwise. For a name that is put into
+    /// one of our sentences (a language's), so that both are in one language.
+    public static var textsLanguageCode: String {
+        lock.lock()
+        let lang = current
+        lock.unlock()
+        return translations[lang] != nil ? lang : "en"
+    }
+
+    /// Whether the app is shown in Traditional Chinese. What we write in Chinese
+    /// ourselves (the text of a voice message) is in that script then, and in
+    /// Simplified Chinese otherwise.
+    public static var isTraditionalChinese: Bool {
+        lock.lock()
+        defer {
+            lock.unlock()
+        }
+        return current == "zh-hant"
+    }
+
     /// Map an app language code to a table key. Simplified variants (hans, cn,
     /// sg, hans-raw, classic-zh-cn) -> "zh-hans"; Traditional variants (hant,
     /// tw, hk, mo, hant-raw) -> "zh-hant"; anything else -> its 2-letter prefix;
@@ -182,6 +203,41 @@ public enum LuminaL10n {
             "Speech recognition permission is required. Enable it in Settings.": "需要语音识别权限。请在系统设置中开启。",
             "Voice message isn't downloaded yet.": "语音消息尚未下载。",
             "Couldn't read this voice message.": "无法读取这条语音消息。",
+            "Getting voice-to-text ready… %@": "正在准备语音转文字… %@",
+            "Downloading this message…": "正在下载这条消息…",
+            "Downloading %1$@… %2$@": "正在下载%1$@语言包… %2$@",
+            "Transcribing… %@": "转录中… %@",
+            "Waiting for another message to finish…": "正在等待另一条消息转录完成…",
+            "Continues when dictation ends.": "听写结束后会继续转录。",
+            "Download %@?": "下载%@语言包？",
+            "This message sounds like %1$@. Download the %1$@ language pack (%2$@) once, and voice-to-text works offline from then on.": "这条消息听起来是%1$@。%1$@语言包（%2$@）只需下载一次，之后离线也能把语音转成文字。",
+            "Download": "下载",
+            "Try Again": "重试",
+            "Settings": "设置",
+            "This message is too long. Voice-to-text works for up to %@ minutes.": "这条消息太长了。语音转文字最长支持 %@ 分钟。",
+            "Couldn't download this message. Check your connection and try again.": "无法下载这条消息。请检查网络后重试。",
+            "Couldn't tell which language this message is in.": "听不出这条消息说的是哪种语言。",
+            "Voice-to-text doesn't support %@ yet.": "语音转文字暂不支持%@。",
+            "The download didn't finish. Check your connection and try again.": "下载没有完成。请检查网络后重试。",
+            "The download server isn't answering. Try again later.": "下载服务器没有响应。请稍后重试。",
+            "The download arrived damaged. Try again.": "下载的文件已损坏。请重试。",
+            "There isn't enough free space on this device. Free up some space and try again.": "设备的存储空间不足。请清理一些空间后重试。",
+            "The download couldn't be saved on this device. Try again.": "下载的文件无法保存到设备。请重试。",
+            "Recommended · %@ languages": "推荐 · 支持 %@ 种语言",
+            "Languages set up for dictation": "仅限本机听写已有的语言",
+            "Turns voice and video messages into text on this device, for free. Your audio is never uploaded.": "在本机把语音消息和视频消息转成文字，完全免费。音频绝不会上传。",
+            "Downloaded Languages": "已下载的语言",
+            "None yet": "暂无",
+            "Tap the button on a voice or video message, or choose Transcribe from its menu. Auto-transcribe does it by itself for incoming voice messages in chats with translation on, once their language is downloaded. Translating sends only the text, never the audio, to your translation provider.": "点按语音消息或视频消息上的按钮，或在长按菜单里选择「转录」。开启自动转录后，在已开启翻译的对话里，收到的语音消息会自动转成文字（需要先下载对应的语言）。翻译时只会把文字发送给你的翻译服务商，绝不发送音频。",
+            "Languages": "语言",
+            "ON THIS DEVICE": "本机已有",
+            "AVAILABLE TO DOWNLOAD": "可下载",
+            "The first time a message needs a language, you're asked whether to download it. From then on it works offline. Your audio is never uploaded.": "消息第一次用到某种语言时，会先问你是否下载。下载后离线也能使用，音频绝不会上传。",
+            "Downloading… %@": "下载中… %@",
+            "Downloaded for dictation": "听写功能已下载",
+            "Delete %@?": "删除%@语言包？",
+            "You can download it again at any time.": "以后随时可以重新下载。",
+            "LuminaGram's Transcribe button doesn't follow this choice. Its engine is set in LuminaGram › Voice & Media.": "LuminaGram 的转录按钮不受此选项影响。它的引擎在「LuminaGram › 语音与媒体」里设置。",
             "Reverse Voice": "反向语音",
             "Enable reverse voice": "启用反向语音",
             "Send a Reverse Voice Message": "发送反向语音消息",
@@ -380,7 +436,6 @@ public enum LuminaL10n {
             "Quick Reply": "快捷回复",
             "Real type:": "真实类型：",
             "These terms are never translated. @usernames and links are always protected automatically.": "这些词绝不会被翻译。@用户名和链接始终会被自动保护。",
-            "Transcribe a voice message from its context menu. Runs fully on-device with Apple's Speech framework - never sent to a server. \"Auto-transcribe\" also runs this automatically for incoming voice notes in chats you already have translation on for.": "从语音消息的长按菜单中转录它。完全在设备上使用 Apple 的 Speech 框架运行，绝不会发送到服务器。开启「自动转录」后，在你已开启翻译的对话里，收到的语音消息也会自动转录。",
             "Translation:": "译文：",
             "Type a message, speak it on-device with the system voice, and send it as a real voice message. No cloud text-to-speech, no voice cloning. Off by default.": "输入一条消息，用系统语音在设备上朗读，并作为真正的语音消息发送。不使用云端文字转语音，不做语音克隆。默认关闭。",
             "doesn't look like what it claims to be.": "与它声称的类型不符。",
@@ -644,6 +699,41 @@ public enum LuminaL10n {
             "Speech recognition permission is required. Enable it in Settings.": "需要語音辨識權限。請在系統設定中開啟。",
             "Voice message isn't downloaded yet.": "語音訊息尚未下載。",
             "Couldn't read this voice message.": "無法讀取這則語音訊息。",
+            "Getting voice-to-text ready… %@": "正在準備語音轉文字… %@",
+            "Downloading this message…": "正在下載這則訊息…",
+            "Downloading %1$@… %2$@": "正在下載%1$@語言包… %2$@",
+            "Transcribing… %@": "轉錄中… %@",
+            "Waiting for another message to finish…": "正在等待另一則訊息轉錄完成…",
+            "Continues when dictation ends.": "聽寫結束後會繼續轉錄。",
+            "Download %@?": "下載%@語言包？",
+            "This message sounds like %1$@. Download the %1$@ language pack (%2$@) once, and voice-to-text works offline from then on.": "這則訊息聽起來是%1$@。%1$@語言包（%2$@）只需下載一次，之後離線也能把語音轉成文字。",
+            "Download": "下載",
+            "Try Again": "再試一次",
+            "Settings": "設定",
+            "This message is too long. Voice-to-text works for up to %@ minutes.": "這則訊息太長了。語音轉文字最長支援 %@ 分鐘。",
+            "Couldn't download this message. Check your connection and try again.": "無法下載這則訊息。請檢查網路後再試一次。",
+            "Couldn't tell which language this message is in.": "聽不出這則訊息說的是哪種語言。",
+            "Voice-to-text doesn't support %@ yet.": "語音轉文字暫不支援%@。",
+            "The download didn't finish. Check your connection and try again.": "下載沒有完成。請檢查網路後再試一次。",
+            "The download server isn't answering. Try again later.": "下載伺服器沒有回應。請稍後再試。",
+            "The download arrived damaged. Try again.": "下載的檔案已損壞。請再試一次。",
+            "There isn't enough free space on this device. Free up some space and try again.": "裝置的儲存空間不足。請清出一些空間後再試一次。",
+            "The download couldn't be saved on this device. Try again.": "下載的檔案無法儲存到裝置。請再試一次。",
+            "Recommended · %@ languages": "推薦 · 支援 %@ 種語言",
+            "Languages set up for dictation": "僅限本機聽寫已有的語言",
+            "Turns voice and video messages into text on this device, for free. Your audio is never uploaded.": "在本機把語音訊息和影片訊息轉成文字，完全免費。音訊絕不會上傳。",
+            "Downloaded Languages": "已下載的語言",
+            "None yet": "尚無",
+            "Tap the button on a voice or video message, or choose Transcribe from its menu. Auto-transcribe does it by itself for incoming voice messages in chats with translation on, once their language is downloaded. Translating sends only the text, never the audio, to your translation provider.": "點一下語音訊息或影片訊息上的按鈕，或在長按選單裡選擇「轉錄」。開啟自動轉錄後，在已開啟翻譯的對話裡，收到的語音訊息會自動轉成文字（需要先下載對應的語言）。翻譯時只會把文字傳送給你的翻譯服務商，絕不傳送音訊。",
+            "Languages": "語言",
+            "ON THIS DEVICE": "本機已有",
+            "AVAILABLE TO DOWNLOAD": "可下載",
+            "The first time a message needs a language, you're asked whether to download it. From then on it works offline. Your audio is never uploaded.": "訊息第一次用到某種語言時，會先問你是否下載。下載後離線也能使用，音訊絕不會上傳。",
+            "Downloading… %@": "下載中… %@",
+            "Downloaded for dictation": "聽寫功能已下載",
+            "Delete %@?": "刪除%@語言包？",
+            "You can download it again at any time.": "之後隨時可以重新下載。",
+            "LuminaGram's Transcribe button doesn't follow this choice. Its engine is set in LuminaGram › Voice & Media.": "LuminaGram 的轉錄按鈕不受此選項影響。它的引擎在「LuminaGram › 語音與媒體」裡設定。",
             "Reverse Voice": "反向語音",
             "Enable reverse voice": "啟用反向語音",
             "Send a Reverse Voice Message": "傳送反向語音訊息",
@@ -842,7 +932,6 @@ public enum LuminaL10n {
             "Quick Reply": "快捷回覆",
             "Real type:": "真實類型：",
             "These terms are never translated. @usernames and links are always protected automatically.": "這些詞絕不會被翻譯。@使用者名稱和連結始終會被自動保護。",
-            "Transcribe a voice message from its context menu. Runs fully on-device with Apple's Speech framework - never sent to a server. \"Auto-transcribe\" also runs this automatically for incoming voice notes in chats you already have translation on for.": "從語音訊息的長按選單中轉錄它。完全在裝置上使用 Apple 的 Speech 框架執行，絕不會傳送到伺服器。開啟「自動轉錄」後，在你已開啟翻譯的對話裡，收到的語音訊息也會自動轉錄。",
             "Translation:": "譯文：",
             "Type a message, speak it on-device with the system voice, and send it as a real voice message. No cloud text-to-speech, no voice cloning. Off by default.": "輸入一則訊息，用系統語音在裝置上朗讀，並以真正的語音訊息傳送。不使用雲端文字轉語音，不做語音複製。預設關閉。",
             "doesn't look like what it claims to be.": "與它聲稱的類型不符。",

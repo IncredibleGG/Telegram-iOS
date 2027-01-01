@@ -131,6 +131,10 @@ public struct LuminaSettings: Codable, Equatable {
 
     // MARK: Voice & Media
 
+    // Who writes down what is said in a voice or round video message: a LuminaSttEngine's raw value ("tinyasr",
+    // "apple"); read it through voiceToTextEngine. TinyASR unless the user picked the other one (owner decision
+    // 2027-01-01, the same on all platforms).
+    public var sttEngine: String
     public var sttAutoPipeline: Bool
     public var autoTranslateTranscript: Bool
     public var reverseVoice: Bool
@@ -379,6 +383,7 @@ public struct LuminaSettings: Codable, Equatable {
             translateBaseUrl: "",
             translateModel: "",
             translatePrompt: "",
+            sttEngine: LuminaSttEngine.tinyasr.rawValue,
             sttAutoPipeline: false,
             autoTranslateTranscript: true,
             reverseVoice: false,
@@ -479,6 +484,7 @@ public struct LuminaSettings: Codable, Equatable {
         translateBaseUrl: String,
         translateModel: String,
         translatePrompt: String,
+        sttEngine: String,
         sttAutoPipeline: Bool,
         autoTranslateTranscript: Bool,
         reverseVoice: Bool,
@@ -576,6 +582,7 @@ public struct LuminaSettings: Codable, Equatable {
         self.translateBaseUrl = translateBaseUrl
         self.translateModel = translateModel
         self.translatePrompt = translatePrompt
+        self.sttEngine = sttEngine
         self.sttAutoPipeline = sttAutoPipeline
         self.autoTranslateTranscript = autoTranslateTranscript
         self.reverseVoice = reverseVoice
@@ -679,6 +686,7 @@ public struct LuminaSettings: Codable, Equatable {
         self.translateModel = try container.decodeIfPresent(String.self, forKey: "translateModel") ?? defaults.translateModel
         self.translatePrompt = try container.decodeIfPresent(String.self, forKey: "translatePrompt") ?? defaults.translatePrompt
 
+        self.sttEngine = try container.decodeIfPresent(String.self, forKey: "sttEngine") ?? defaults.sttEngine
         self.sttAutoPipeline = try container.decodeIfPresent(Bool.self, forKey: "sttAutoPipeline") ?? defaults.sttAutoPipeline
         self.autoTranslateTranscript = try container.decodeIfPresent(Bool.self, forKey: "autoTranslateTranscript") ?? defaults.autoTranslateTranscript
         self.reverseVoice = try container.decodeIfPresent(Bool.self, forKey: "reverseVoice") ?? defaults.reverseVoice
@@ -787,6 +795,7 @@ public struct LuminaSettings: Codable, Equatable {
         try container.encode(self.translateModel, forKey: "translateModel")
         try container.encode(self.translatePrompt, forKey: "translatePrompt")
 
+        try container.encode(self.sttEngine, forKey: "sttEngine")
         try container.encode(self.sttAutoPipeline, forKey: "sttAutoPipeline")
         try container.encode(self.autoTranslateTranscript, forKey: "autoTranslateTranscript")
         try container.encode(self.reverseVoice, forKey: "reverseVoice")
@@ -869,6 +878,22 @@ public struct LuminaSettings: Codable, Equatable {
         try container.encode(self.adShieldExplainerShown, forKey: "adShieldExplainerShown")
         try container.encode(self.adShieldDialogs, forKey: "adShieldDialogs")
         try container.encode(self.adShieldFoldPrivilegedDialogs, forKey: "adShieldFoldPrivilegedDialogs")
+    }
+}
+
+// The engines behind our own voice-to-text, as LuminaSettings.sttEngine stores them. All of them work on the device:
+// nothing that is said is sent anywhere.
+public enum LuminaSttEngine: String, CaseIterable {
+    // The library the official client ships for its on-device speech to text, with models from our own mirror.
+    case tinyasr
+    // Apple's Speech framework: the only one before.
+    case apple
+}
+
+public extension LuminaSettings {
+    // An engine this version doesn't know (a backup from a newer one) reads as the default.
+    var voiceToTextEngine: LuminaSttEngine {
+        return LuminaSttEngine(rawValue: self.sttEngine) ?? .tinyasr
     }
 }
 

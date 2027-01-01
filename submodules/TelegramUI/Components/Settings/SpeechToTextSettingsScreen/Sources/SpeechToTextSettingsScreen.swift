@@ -778,7 +778,8 @@ final class SpeechToTextSettingsScreenComponent: Component {
                 theme: theme,
                 style: .glass,
                 header: header(strings.SpeechToText_VoiceMessagesHeader),
-                footer: footer(NSAttributedString(string: strings.SpeechToText_VoiceMessagesInfo, font: footerFont, textColor: theme.list.freeTextColor)),
+                // LuminaGram: our own button on voice and video messages transcribes with the engine of our own setting.
+                footer: footer(NSAttributedString(string: strings.SpeechToText_VoiceMessagesInfo + "\n\n" + LuminaL10n.tr("LuminaGram's Transcribe button doesn't follow this choice. Its engine is set in LuminaGram › Voice & Media."), font: footerFont, textColor: theme.list.freeTextColor)),
                 items: [
                     AnyComponentWithIdentity(id: "onDevice", component: AnyComponent(ListActionItemComponent(
                         theme: theme,
