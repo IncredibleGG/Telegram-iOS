@@ -2252,6 +2252,9 @@ final class ChatListSearchListPaneNode: ASDisplayNode, ChatListSearchPaneNode {
         let foundItems: Signal<([ChatListSearchEntry], Bool, String?)?, NoError> = combineLatest(queue: .mainQueue(), searchQuery, self.approvedGlobalPostQueryState.get(), searchOptions, self.searchScopePromise.get(), downloadItems, globalPostSearchStateType, isPremium, luminaHiddenPeerIds)
         |> debounceOnMainThread
         |> mapToSignal { [weak self] query, approvedGlobalPostQueryState, options, searchScope, downloadItems, _, _, hiddenPeerIds -> Signal<([ChatListSearchEntry], Bool, String?)?, NoError> in
+            // LuminaGram: chat-lock / private folder. Without a query the media tab shows its grid, otherwise the list.
+            self?.mediaNode?.luminaFillsScreen = hiddenPeerIds != nil && (query ?? "").isEmpty
+
             if query == nil && (options == nil || options?.withUpdatedFolder(nil).isEmpty == true) && [.chats, .topics, .channels, .apps].contains(key) {
                 let _ = currentRemotePeers.swap(nil)
                 return .single(nil)
