@@ -18,6 +18,8 @@ make Anna de.wav "Heute ist es in Berlin kalt und es regnet, deshalb bleibe ich 
 make Samantha en-phrase.wav "Okay, on my way."
 # Portuguese, outside the usual candidates: a dictation must still find it.
 make Luciana pt.wav "Hoje está frio em Lisboa e está chovendo, por isso vou ficar em casa e ler um livro."
+# Chinese: written without spaces, in either script (tinyasr's zh pack).
+make Tingting zh.wav "今天北京很冷，还在下雨，所以我想留在家里看书。"
 # Arabic: tinylid v12 has no Arabic class, only `other`, which stands for a candidate it can't name.
 make Majed ar.wav "مرحبا، كيف حالك اليوم؟ أنا بخير، شكرا لك. سأذهب إلى السوق بعد الظهر لشراء بعض الفواكه والخضروات."
 for f in *.wav; do

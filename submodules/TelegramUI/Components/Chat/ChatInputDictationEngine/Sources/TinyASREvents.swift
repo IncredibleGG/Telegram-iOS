@@ -1,8 +1,8 @@
 import Foundation
 
 /// A word tinyasr wrote, with its punctuation and capitalization, and where it is in the audio (seconds).
-/// `joinsPrevious`: written without a space before it (tinyasr's `join`: Khmer is cut into syllables, each with its
-/// own times).
+/// `joinsPrevious`: written without a space before it (tinyasr's `join`: Khmer is cut into syllables, Chinese and
+/// Japanese into characters, each with its own times).
 public struct TinyASRWord: Equatable {
     public var text: String
     public var start: Double
@@ -46,7 +46,9 @@ public enum TinyASREvent: Equatable {
     /// The end-of-turn head at a pause: the time and how likely the speaker has finished. Logged only.
     case endOfTurn(at: Double, probability: Double)
 
-    /// The events of one JSON array. Types it doesn't know are skipped; JSON it can't read gives none.
+    /// The events of one JSON array. Types it doesn't know are skipped (tinyasr 8's `replace`, the whole text again in
+    /// paragraphs at the finish, comes only with a paragraph model loaded, which the app doesn't do); JSON it can't read
+    /// gives none.
     public static func parse(_ json: String) -> [TinyASREvent] {
         guard let data = json.data(using: .utf8), let array = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {
             return []

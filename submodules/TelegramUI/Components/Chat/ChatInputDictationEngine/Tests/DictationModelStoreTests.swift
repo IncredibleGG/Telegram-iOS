@@ -3,12 +3,12 @@ import XCTest
 import ChatInputDictationEngine
 
 final class DictationModelStoreTests: XCTestCase {
-    static func embeddedLocations() -> DictationModelStore.Locations {
-        var packs: [TinyASRPack: URL] = [:]
-        for pack in TestResources.allPacks {
-            packs[pack] = TestResources.modelURL(pack.name + ".tzf")
+    static func embeddedLocations(_ packs: [TinyASRPack] = TestResources.allPacks) -> DictationModelStore.Locations {
+        var urls: [TinyASRPack: URL] = [:]
+        for pack in packs {
+            urls[pack] = TestResources.modelURL(pack.name + ".tzf")
         }
-        return DictationModelStore.Locations(languageIdentifier: TestResources.tinylidModelURL, voiceActivity: TestResources.voiceActivityModelURL, packs: packs)
+        return DictationModelStore.Locations(languageIdentifier: TestResources.tinylidModelURL, voiceActivity: TestResources.voiceActivityModelURL, packs: urls)
     }
 
     private func load(_ store: DictationModelStore, _ pack: TinyASRPack) -> TinyASRModels? {

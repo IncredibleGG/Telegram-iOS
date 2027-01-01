@@ -2,8 +2,8 @@ import Foundation
 
 /// A tinyasr stream's events as a running transcript: commits are appended to the final text, each partial replaces
 /// the unsure tail. Words are separated by spaces, except a word tinyasr marks as joining the previous one (Khmer's
-/// syllables), also across a commit and between the final text and the tail. Each word keeps its times
-/// (`DictationTranscript.segments`).
+/// syllables, the characters of Chinese and Japanese), also across a commit and between the final text and the tail. Each
+/// word keeps its times (`DictationTranscript.segments`).
 public struct TinyASRTranscriptBuilder {
     private var finalized: String = ""
     private var finalizedSegments: [DictationTranscript.Segment] = []
@@ -35,7 +35,8 @@ public struct TinyASRTranscriptBuilder {
 extension TinyASRWord {
     /// `words` after `text` (whose words are `segments`), spaced as `append(_:to:)` writes them, with each word's
     /// segment: where it is in the result (UTF-16) and its times. A word joined to the previous one (a Khmer syllable)
-    /// extends that word's segment.
+    /// extends that word's segment, except in a text written without spaces (`isUnspacedUnit`): there each unit is a
+    /// segment, or a whole Chinese sentence would be one word for the trim handles and the highlight.
     static func append(_ words: [TinyASRWord], to text: String, segments: [DictationTranscript.Segment]) -> (String, [DictationTranscript.Segment]) {
         var result = text
         var resultLength = text.utf16.count
@@ -46,7 +47,7 @@ extension TinyASRWord {
                 resultLength += 1
             }
             let length = word.text.utf16.count
-            if word.joinsPrevious, let last = resultSegments.last, NSMaxRange(last.range) == resultLength {
+            if word.joinsPrevious, let last = resultSegments.last, NSMaxRange(last.range) == resultLength, !TinyASRWord.isUnspacedUnit(word.text, after: result) {
                 resultSegments[resultSegments.count - 1] = DictationTranscript.Segment(range: NSRange(location: last.range.location, length: last.range.length + length), start: last.start, end: max(last.end, word.end))
             } else {
                 resultSegments.append(DictationTranscript.Segment(range: NSRange(location: resultLength, length: length), start: word.start, end: word.end))
@@ -56,5 +57,24 @@ extension TinyASRWord {
             resultLength += length
         }
         return (result, resultSegments)
+    }
+
+    /// Whether `word`, joined to the end of `text`, is a unit of its own because a Chinese or Japanese character is on
+    /// either side of the join: "好，" after "你", "Telegram" after "用", "年" after "2026" (tinyasr's `char_units`, whose
+    /// test of such a character this is). Khmer's syllables are parts of a word, which has spaces around it.
+    private static func isUnspacedUnit(_ word: String, after text: String) -> Bool {
+        func isLetterOrDigit(_ scalar: Unicode.Scalar) -> Bool {
+            return scalar.properties.isAlphabetic || scalar.properties.numericType != nil
+        }
+        func isUnspaced(_ scalar: Unicode.Scalar) -> Bool {
+            return scalar.value >= 0x2E80 && scalar.properties.isAlphabetic
+        }
+        guard let first = word.unicodeScalars.first(where: isLetterOrDigit) else {
+            return false
+        }
+        if isUnspaced(first) {
+            return true
+        }
+        return text.unicodeScalars.last(where: isLetterOrDigit).map(isUnspaced) ?? false
     }
 }

@@ -86,7 +86,6 @@ RUST_ARCHIVES = {
     "//third-party/mtproto-engine:mtproto_engine_ffi_archive": "third-party/mtproto-engine/libmtproto_engine_ffi.a",
     "//third-party/wallet-engine:wallet_engine_archive": "third-party/wallet-engine/libwallet_engine.a",
     "//third-party/tinyasr:tinyasr_archive": "third-party/tinyasr/libtinyasr.a",
-    "//third-party/tinylid:tinylid_archive": "third-party/tinylid/libtinylid.a",
 }
 
 warnings = []

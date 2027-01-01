@@ -2047,7 +2047,7 @@ extension ChatTextInputPanelDictation {
 
 /// A language's name in itself ("English", "Русский").
 private func chatInputDictationLanguageName(_ identifier: String) -> String {
-    let code = String(identifier.replacingOccurrences(of: "_", with: "-").split(separator: "-").first ?? Substring(identifier)).lowercased()
+    let code = ChatInputDictationLanguages.languageCode(identifier)
     let name = Locale(identifier: code).localizedString(forLanguageCode: code) ?? code
     return name.prefix(1).uppercased() + name.dropFirst()
 }

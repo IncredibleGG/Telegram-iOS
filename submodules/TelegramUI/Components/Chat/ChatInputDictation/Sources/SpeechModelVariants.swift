@@ -2,8 +2,9 @@ import Foundation
 import ChatInputDictationEngine
 
 /// A language a model writes in several codes (tinyasr 6: Uzbek's scripts, `uz-Latn`, `uz-Cyrl`, `uz-Latin-Russian`;
-/// Arabic and its dialects, `ar`, `ar-EG`, `ar-Levantine`, …): Transcription's variant menu, its order and its names,
-/// and the variant in use (the guide of 2026-11-24, §3.2; the user: "Follow the guide"). Values only.
+/// Arabic and its dialects, `ar`, `ar-EG`, `ar-Levantine`, …; tinyasr 9: Chinese, `zh-Hans`, `zh-Hant`): Transcription's
+/// variant menu, its order and its names, and the variant in use (the guide of 2026-11-24, §3.2; the user: "Follow the
+/// guide"). Values only.
 public enum SpeechModelVariants {
     /// The codes of `language` in `codes` (a record's or a model's) when there are several: the model's default first
     /// (`TinyASRLanguageCodes.defaultCode`), then the rest in the given order. None when there are fewer than two.
@@ -49,11 +50,24 @@ public enum SpeechModelVariants {
         if subtags.map({ $0.lowercased() }) == ["latin", "russian"] {
             return mixed(languageTitle)
         }
+        if let name = SpeechModelVariants.chineseTitle(of: code, locale: locale) {
+            return name
+        }
         if let names = SpeechModelVariants.systemSubtagNames(of: code, locale: locale) {
             return "\(languageTitle) (\(names.joined(separator: ", ")))"
         }
         let written = subtags.map { $0.prefix(1).uppercased() + $0.dropFirst() }
         return "\(languageTitle) (\(written.joined(separator: ", ")))"
+    }
+
+    /// Simplified and Traditional Chinese, as the system names the two ("Chinese, Simplified", "繁體中文"); nil for any other
+    /// code. Its names of the scripts alone are for one used with no language told ("Simplified Han") or say Chinese again:
+    /// after the language's name they would read "Chinese (Simplified Han)" and "中文 (繁體中文)".
+    private static func chineseTitle(of code: String, locale: Locale) -> String? {
+        guard let identifier = ["zh-Hans", "zh-Hant"].first(where: { $0.caseInsensitiveCompare(code) == .orderedSame }) else {
+            return nil
+        }
+        return locale.localizedString(forIdentifier: identifier).map { $0.prefix(1).uppercased() + $0.dropFirst() }
     }
 
     private static func subtags(of code: String) -> [String] {

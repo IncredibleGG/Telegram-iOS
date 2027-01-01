@@ -1,7 +1,7 @@
 # ChatInputDictationEngine
 
-The on-device speech engine: Swift over tinyasr (`third-party/tinyasr`) and tinylid (`third-party/tinylid`), and the
-policy that runs them, for the composer's dictation and voice/video message transcription. Foundation only, so
+The on-device speech engine: Swift over tinyasr and tinylid (both built from `third-party/tinyasr`; tinylid's notes are in
+`third-party/tinylid`), and the policy that runs them, for the composer's dictation and voice/video message transcription. Foundation only, so
 everything here runs as a host test with the real models:
 `./build-input/bazel-9.2.0-darwin-arm64 test //submodules/TelegramUI/Components/Chat/ChatInputDictationEngine:ChatInputDictationEngineTests --test_output=errors`.
 
@@ -314,7 +314,8 @@ overturned. The app side is `ChatInputDictation` (`ChatInputDictationSession`, `
      asked for (for a permission prompt that dictation no longer shows) is overturned.
 
 **Word times** (`DictationTranscript.segments`): each word of the text (UTF-16 range) with tinyasr's start and end, a
-Khmer syllable joined into its word; the volatile tail's words too. Times count from the first sample the recognizer
+Khmer syllable joined into its word, a Chinese or Japanese character a word of its own though it comes joined too (so is
+a Latin word or a number among them; `TinyASRWord.append`); the volatile tail's words too. Times count from the first sample the recognizer
 got, which is the capture's first for every recognizer (a switch replays from it) and for the file pass; the session
 adds where that sample was in the recording (`ChatInputDictationAudioSource.handedOverStart`, past the recording tap's
 150 s window), so they are the voice draft's trim-handle seconds. Apple's stand-in counts from the same sample (it is
@@ -363,7 +364,8 @@ of speech for a verdict. Sure at 0.60 → `route(for:)`; `other` on top at 0.60 
 → `routeAmong` (`other` under the bar too, since 2026-11-25); no verdict or `nospeech` → the starting route. Someone
 else's speech, so **no candidates** (the guide of 2026-11-24, §8.3; `MessageTranscriber.routing`): the starting route
 is the first downloaded model, else the first listed, and an unsure verdict takes only downloaded models (§7.3).
-tinyasr's whole-file mode in the route's one language, with the beam. The settings' switch (On-Device Voice
+tinyasr's whole-file mode in the route's one language, with the beam (the audio given whole, `TinyASRFile`), written as
+the variant tinylid heard where it has a class for each (Kurdish: `TinyLIDModel.heardVariant`), else the one picked. The settings' switch (On-Device Voice
 Transcription) decides, one value with Premium (off by default) and one without (on;
 `SpeechRecognitionSettings.transcribesLocally`); with it on, Transcribe shows without Premium and spends no trial,
 and **the server is never used** (the user, 2026-11-24). **A secret chat's are always on the device**, whatever the
@@ -445,8 +447,8 @@ their expanded state each, unwatched), only made anew when next opened.
     `uz-Latin-Russian`; Arabic: `ar` and eleven dialects) opens a menu on its tap: the model's default first, then the
     others by their names (the design of 2026-11-27: Arabic, then Algeria, Egypt, Gulf, Iraq, Levantine, Libya…;
     `SpeechModelVariants.menu`); no plain entry. Names: "Mixed" for Uzbek's Latin with
-    Russian words (the user's), else the system's ("Uzbek (Cyrillic)", "Arabic (Egypt)"), else the subtags as written
-    ("Arabic (Levantine)"). The row's name is the variant in use ("Uzbek (Latin)"). The pick is stored
+    Russian words (the user's), else the system's ("Uzbek (Cyrillic)", "Arabic (Egypt)"; for Chinese its names of the two
+    whole, "Chinese, Simplified", "繁體中文"), else the subtags as written ("Arabic (Levantine)"). The row's name is the variant in use ("Uzbek (Latin)"). The pick is stored
     (`SpeechRecognitionSettings.variants`) and used in dictation and messages; under Auto-Detect a pick only stores it;
     with Auto-Detect off it also checks the language, and the variant in use picked again on a checked language
     unchecks it (`choosingVariant`'s `inUse`).
@@ -464,6 +466,15 @@ their expanded state each, unwatched), only made anew when next opened.
   - **The server lists the codes in lower case** ("uz-cyrl", "uz-latin-russian", "uz-latn"; seen 2026-11-24) where the
     pack names "uz-Cyrl": `TinyASRLanguageCodes.code` matches a preferred code whatever its case and returns the
     pack's spelling (`EngineValuesTests.testAPreferredCodeMatchesThePacksWhateverItsCase`).
+  - **Chinese, Norwegian, Kurdish** (tinyasr 9): `zh` is `zh-Hans` or `zh-Hant`, with no plain `zh`: **Simplified unless
+    Traditional is picked**, whatever the keyboard; `no` is `no-Bokmål` (the default) or `no-Nynorsk`; `ku` is
+    `ku-Kurmanji` (the default) or `ku-Sorani`. An identifier's label (`DictationLanguageLabel.label(forIdentifier:)`): a
+    Hong Kong or Macau keyboard is Cantonese (`yue`), nb and nn are `no`, ckb and kmr `ku`; the keyboards, the screen's
+    languages and the card's name go by it (`ChatInputDictationLanguages.languageCode`).
+  - **tinylid's classes are labels too**, except Kurdish, which has two (`ku-Sorani`, `ku-Kurmanji`): every verdict counts
+    them together as "ku" (`TinyLIDModel.labelled`).
+  - **Records that are no packs:** `silero-vad`, `tinylid` and, since tinyasr 8, `tinypar` (paragraphs, unused):
+    `SpeechModelCatalog` names them, so their files are never offered as a language.
   - **One record a line, the newest** (`SpeechModelCatalog.packs`): the server lists version 2's Uzbek record ("uz")
     beside version 3's, version 2 first, and `pack(for: "uz")` took version 2 until 2026-11-24 (dictation downloaded
     version 2 and Speech to Text saw no variants). An older downloaded file of the line still serves until the newest
@@ -545,7 +556,8 @@ The guide's values, in `DictationCoordinator.Configuration`, `MessageTranscriber
 
 These measured the rules the guide replaced (Silero VAD speech time, the 2 s / 4 s pick, the 0.9 message floor); the
 tests that produced them (`CandidateAccuracyMeasurement`, `MessageRouteMeasurement`) are gone. Kept for tinylid v12's
-accuracy, which still holds.
+accuracy, which held for it; the files served since (`dc720ee`'s, `e20edf8`'s with 79 classes) have no FLEURS numbers
+here (`third-party/tinylid/CLAUDE.md` compares the two on the test clips).
 
 ### tinylid v12, the server's (2026-11-16, FLEURS dev, up to 300 clips per language)
 

@@ -25,19 +25,20 @@ final class DictationReplayTests: XCTestCase {
         return Set(model.languages)
     }()
 
-    /// The model's classes are known: `dc720ee`'s 59 languages and `other` (v12 had 15 and no Polish or Arabic).
+    /// The model's classes are known: `e20edf8`'s file has 78 and `other` (`dc720ee`'s had 59 and no Swahili, v12's 15 and
+    /// no Polish or Arabic).
     func testTheModelsClasses() {
-        XCTAssertTrue(DictationReplayTests.tinylidClasses.isSuperset(of: ["en", "ru", "uk", "es", "pt", "ar", "pl", "de", "fr", "id", "ms", "other"]), "\(DictationReplayTests.tinylidClasses.sorted())")
-        XCTAssertFalse(DictationReplayTests.tinylidClasses.contains("sw"))
+        XCTAssertTrue(DictationReplayTests.tinylidClasses.isSuperset(of: ["en", "ru", "uk", "es", "pt", "ar", "pl", "de", "fr", "id", "ms", "zh", "yue", "sw", "other"]), "\(DictationReplayTests.tinylidClasses.sorted())")
+        XCTAssertFalse(DictationReplayTests.tinylidClasses.contains("cy"))
         print("REPLAY tinylid classes: \(DictationReplayTests.tinylidClasses.sorted())")
     }
 
     /// `system`: what a system recognizer would take (none runs in a test: such a route fails as unavailable).
     /// `otherFallback`: what tinylid's `other` counts for (the session's keyboard or system language).
-    private func dictate(_ samples: [Float], candidates: [String], system: Set<String> = [], otherFallback: String? = nil, paced: Bool = true, noAnswerTimeout: Double? = nil, downloaded: Set<TinyASRPack> = [], restrictedTo: [String]? = nil) -> Outcome {
+    private func dictate(_ samples: [Float], candidates: [String], packs: [TinyASRPack] = TestResources.allPacks, system: Set<String> = [], otherFallback: String? = nil, paced: Bool = true, noAnswerTimeout: Double? = nil, downloaded: Set<TinyASRPack> = [], restrictedTo: [String]? = nil) -> Outcome {
         let queue = DispatchQueue(label: "DictationReplayTests")
-        let store = DictationModelStore(locations: DictationModelStoreTests.embeddedLocations())
-        let routing = SpeechRouting(packs: TestResources.allPacks, downloaded: downloaded, candidates: candidates, systemLanguages: system, siblingRule: true)
+        let store = DictationModelStore(locations: DictationModelStoreTests.embeddedLocations(packs))
+        let routing = SpeechRouting(packs: packs, downloaded: downloaded, candidates: candidates, systemLanguages: system, siblingRule: true)
         var configuration = DictationCoordinator.Configuration(candidates: candidates, routing: routing, otherFallback: otherFallback)
         if let noAnswerTimeout {
             configuration.noAnswerTimeout = noAnswerTimeout
@@ -182,6 +183,24 @@ final class DictationReplayTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(DictationReplayTests.share(text, DictationReplayTests.isLatin), 0.8, text)
     }
 
+    /// Chinese after an English start: tinylid is sure of it, the Chinese pack takes over and hears the capture again.
+    /// Written without spaces, each character where it was said.
+    func testChineseClip() throws {
+        let clip = TestResources.clip("zh.wav")
+        let outcome = self.dictate(clip, candidates: ["en", "zh"], packs: TestResources.allPacks + [TestResources.chinesePack])
+        XCTAssertNil(outcome.failure)
+        XCTAssertEqual(outcome.confirmed, ["zh"], "\(outcome.logs)")
+        XCTAssertEqual(outcome.routes, [.pack(TestResources.chinesePack, languages: ["zh"])])
+        let transcript = try XCTUnwrap(outcome.transcript)
+        print("TEXT zh: \(transcript.text)")
+        XCTAssertTrue(transcript.text.contains("还在下雨，所以我想留在家里看书"), transcript.text)
+        let text = transcript.text as NSString
+        XCTAssertEqual(transcript.segments.map { text.substring(with: $0.range) }.joined(), transcript.text)
+        XCTAssertGreaterThanOrEqual(transcript.segments.count, 18, "\(transcript.segments)")
+        XCTAssertEqual(transcript.segments.map(\.start), transcript.segments.map(\.start).sorted())
+        XCTAssertLessThanOrEqual(transcript.segments.last?.end ?? .infinity, Double(clip.count) / 16000.0 + 0.05)
+    }
+
     /// A long recording handed over at once and stopped at once (a locked recording turned into dictation, then Stop):
     /// tinyasr takes longer than the no-answer timeout to get through it, and every word must still be written.
     func testLongHandOverStoppedAtOnceKeepsEverything() {
@@ -233,9 +252,15 @@ final class DictationReplayTests: XCTestCase {
         XCTAssertLessThan(tinyasr.processedSampleCount, audio.count)
     }
 
+    /// A short English phrase, then Russian for most of the recording. (`en-short.wav` before it until tinylid `e20edf8`,
+    /// which with 79 classes to choose from is slower to leave the language a recording starts in: ru 0.23 at 10 s of that
+    /// one, where `dc720ee` had 0.93.)
+    private static func englishThenRussian() -> [Float] {
+        return TestResources.clip("en-phrase.wav") + DictationReplayTests.silence(0.3) + TestResources.clip("ru-long.wav")
+    }
+
     func testEnglishThenRussianSwitches() {
-        let audio = TestResources.clip("en-short.wav") + [Float](repeating: 0.0, count: 4800) + TestResources.clip("ru-long.wav")
-        let outcome = self.dictate(audio, candidates: ["en", "ru"])
+        let outcome = self.dictate(DictationReplayTests.englishThenRussian(), candidates: ["en", "ru"])
         XCTAssertNil(outcome.failure)
         let text = outcome.text ?? ""
         print("TEXT en→ru: \(text) \(outcome.confirmed)")
@@ -245,6 +270,20 @@ final class DictationReplayTests: XCTestCase {
         XCTAssertTrue(text.unicodeScalars.first(where: { CharacterSet.letters.contains($0) }).map(DictationReplayTests.isLatin) ?? false, text)
         XCTAssertGreaterThanOrEqual(DictationReplayTests.share(text, DictationReplayTests.isCyrillic), 0.5, text)
         XCTAssertEqual(outcome.confirmed.last, "ru", "\(outcome.logs)")
+    }
+
+    /// English long enough to be confirmed, then Chinese: another language needs `switchBar` then, and Chinese has it. Its
+    /// pack hears the whole capture again and writes both.
+    func testEnglishThenChineseSwitches() {
+        let audio = TestResources.clip("en-short.wav") + DictationReplayTests.silence(0.3) + TestResources.clip("zh.wav") + TestResources.clip("zh.wav")
+        let outcome = self.dictate(audio, candidates: ["en", "zh"], packs: TestResources.allPacks + [TestResources.chinesePack])
+        XCTAssertNil(outcome.failure)
+        XCTAssertEqual(outcome.confirmed, ["en", "zh"], "\(outcome.logs)")
+        XCTAssertEqual(outcome.routes, [.pack(TestResources.chinesePack, languages: ["zh"])])
+        let text = outcome.text ?? ""
+        print("TEXT en→zh: \(text)")
+        XCTAssertTrue(text.contains("how are you doing today"), text)
+        XCTAssertEqual(text.components(separatedBy: "所以我想留在家里看书").count - 1, 2, text)
     }
 
     /// Portuguese for someone whose languages are English and Russian: tinylid is sure of it, so its pack is
@@ -351,8 +390,7 @@ final class DictationReplayTests: XCTestCase {
 
     /// English, then Russian (`testEnglishThenRussianSwitches`'s audio).
     func testAFallbackChangesNothingForEnglishThenRussian() {
-        let audio = TestResources.clip("en-short.wav") + [Float](repeating: 0.0, count: 4800) + TestResources.clip("ru-long.wav")
-        self.assertAFallbackChangesNothing(audio, candidates: ["en", "ru"], fallbacks: ["en", "es"], name: "en→ru")
+        self.assertAFallbackChangesNothing(DictationReplayTests.englishThenRussian(), candidates: ["en", "ru"], fallbacks: ["en", "es"], name: "en→ru")
     }
 
     /// Portuguese outside the candidates: a candidate's fallback, its own pack's other language, another pack's.
@@ -361,14 +399,15 @@ final class DictationReplayTests: XCTestCase {
     }
 
     /// The review of fix pass 3 (I1): a short Portuguese phrase, stopped before tinylid is sure of it (pt.wav cut where
-    /// the trim has heard 2.5 s of speech, in the 100 ms chunks the replay feeds). Its stop sees `other` on top, with
-    /// Portuguese at `routeAmong`'s floor. With a Russian keyboard's fallback it must get the same Portuguese pass as
-    /// with none: `routeAmong` comes before the fallback.
+    /// the trim has heard 2.6 s of speech, in the 100 ms chunks the replay feeds), among the languages the app would list
+    /// (`identifiableLanguages`): what tinylid takes for Slovak counts as `other`. Its stop sees `other` on top, sure
+    /// enough for the fallback, with Portuguese over `routeAmong`'s floor. With a Russian keyboard's fallback it must get
+    /// the same Portuguese pass as with none: `routeAmong` comes before the fallback.
     func testAShortPortuguesePhraseGetsItsPassWithAFallback() throws {
         let clip = TestResources.clip("pt.wav")
         var trim = SpeechTrim()
         var cut = 0
-        while cut < clip.count && trim.speechSeconds < 2.5 {
+        while cut < clip.count && trim.speechSeconds < 2.6 {
             let end = min(cut + 1600, clip.count)
             trim.append(Array(clip[cut ..< end]))
             cut = end
@@ -377,8 +416,9 @@ final class DictationReplayTests: XCTestCase {
         // The Portuguese pack is on the device: an unsure verdict counts a pack that isn't only for a candidate (the
         // guide's §7.3, since 2026-11-25), and the stop's pass runs only on a pack on the device.
         let downloaded: Set<TinyASRPack> = [TestResources.pack("en-es-it-pt")]
-        let baseline = self.dictate(audio, candidates: ["en", "ru"], downloaded: downloaded)
-        let outcome = self.dictate(audio, candidates: ["en", "ru"], otherFallback: "ru", downloaded: downloaded)
+        let listed = SpeechRouting(packs: TestResources.allPacks, downloaded: downloaded, candidates: ["en", "ru"], systemLanguages: [], siblingRule: true).identifiableLanguages(keyboardLanguages: ["en", "ru"], systemLanguage: nil)
+        let baseline = self.dictate(audio, candidates: ["en", "ru"], downloaded: downloaded, restrictedTo: listed)
+        let outcome = self.dictate(audio, candidates: ["en", "ru"], otherFallback: "ru", downloaded: downloaded, restrictedTo: listed)
         for (name, run) in [("no fallback", baseline), ("other → ru", outcome)] {
             print("REPLAY pt cut at \(String(format: "%.2f", Double(cut) / 16000.0)) s, \(name): confirmed \(run.confirmed), route \(DictationReplayTests.describe(run.route)), text: \(run.text ?? "-")")
             for line in run.logs where line.hasPrefix("check ") || line.hasPrefix("confirmed ") || line.hasPrefix("switch ") || line.hasPrefix("the last check") || line.hasPrefix("audio ended") {
@@ -387,6 +427,8 @@ final class DictationReplayTests: XCTestCase {
         }
         XCTAssertNil(baseline.failure)
         XCTAssertNil(outcome.failure)
+        // `other`, for Russian, is on top at the stop and over its bar (`finalSureBar`): the fallback, were it asked first.
+        XCTAssertTrue(outcome.logs.contains(where: { $0.contains("(final): other 0.6") && $0.contains("→ ru") }), outcome.logs.joined(separator: "\n"))
         XCTAssertEqual(baseline.route?.firstLanguage, "pt", baseline.logs.joined(separator: "\n"))
         XCTAssertEqual(outcome.route, baseline.route, outcome.logs.joined(separator: "\n"))
         XCTAssertEqual(outcome.text, baseline.text)

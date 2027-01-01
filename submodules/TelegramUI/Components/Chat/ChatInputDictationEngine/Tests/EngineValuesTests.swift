@@ -44,6 +44,12 @@ final class EngineValuesTests: XCTestCase {
         XCTAssertEqual(TinyASRLanguageCodes.code(for: "xx", in: ["xx-Foo", "xx-Bar"], preferred: [:]), "xx-Foo")
         XCTAssertEqual(TinyASRLanguageCodes.defaultCode(for: "uz", in: ["en", "uz-Latn", "uz-Latin-Russian", "uz-Cyrl"]), "uz-Latn")
         XCTAssertEqual(TinyASRLanguageCodes.defaultCode(for: "ar", in: arabic), "ar")
+        // Chinese, whose likely script is Simplified; Kurdish and Norwegian, whose variants are no scripts: the first.
+        let chinese = ["zh-Hant", "zh-Hans"]
+        XCTAssertEqual(TinyASRLanguageCodes.defaultCode(for: "zh", in: chinese), "zh-Hans")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "zh", in: chinese, preferred: ["zh": "zh-Hant"]), "zh-Hant")
+        XCTAssertEqual(TinyASRLanguageCodes.defaultCode(for: "ku", in: ["ku-Kurmanji", "ku-Sorani"]), "ku-Kurmanji")
+        XCTAssertEqual(TinyASRLanguageCodes.code(for: "no", in: ["nl", "no-Bokmål", "no-Nynorsk"], preferred: [:]), "no-Bokmål")
     }
 
     /// A label is its own code where the pack has it, else the default above; nil where the pack has none.
@@ -91,21 +97,49 @@ final class EngineValuesTests: XCTestCase {
         XCTAssertEqual(self.text(builder.apply(more)), DictationTranscript(finalized: "កខគ", volatile: "ឃ"))
     }
 
+    /// tinylid has a class for each of Kurdish's variants; the dictation's label is the language, "ku", as likely as both.
+    func testVariantsCountAsTheirLanguage() {
+        let scores = ["ku-Sorani": 0.4, "ku-Kurmanji": 0.3, "fa": 0.2, "other": 0.1]
+        let labelled = TinyLIDModel.labelled(scores)
+        XCTAssertEqual(Set(labelled.keys), ["ku", "fa", "other"])
+        XCTAssertEqual(labelled["ku"] ?? 0.0, 0.7, accuracy: 1e-9)
+        XCTAssertEqual(labelled["fa"], 0.2)
+        XCTAssertEqual(TinyLIDModel.labelled([:]), [:])
+    }
+
+    /// The variant heard, for a message in that language: none for another, though a variant scored too.
+    func testTheVariantHeardIsTheLikeliest() {
+        let sorani = TinyLIDModel.heardVariant(["ku-Sorani": 0.4, "ku-Kurmanji": 0.3, "fa": 0.2, "other": 0.1])
+        XCTAssertEqual(sorani?.label, "ku")
+        XCTAssertEqual(sorani?.code, "ku-Sorani")
+        // Kurdish is the likeliest language, though Persian is likelier than either of its variants.
+        XCTAssertEqual(TinyLIDModel.heardVariant(["ku-Sorani": 0.28, "ku-Kurmanji": 0.32, "fa": 0.4])?.code, "ku-Kurmanji")
+        XCTAssertNil(TinyLIDModel.heardVariant(["fa": 0.8, "ku-Sorani": 0.2]))
+        XCTAssertNil(TinyLIDModel.heardVariant(["zh": 0.9, "yue": 0.1]))
+        XCTAssertNil(TinyLIDModel.heardVariant([:]))
+    }
+
     func testLabelsAreTheModels() throws {
         XCTAssertEqual(DictationLanguageLabel.label(forIdentifier: "ru_RU"), "ru")
         XCTAssertEqual(DictationLanguageLabel.label(forIdentifier: "zh-Hans-CN"), "zh")
-        // Cantonese is a class of its own in v12; Apple names it zh-HK (and yue-CN).
+        // Cantonese is a class of its own; Apple names it zh-HK (and yue-CN).
         XCTAssertEqual(DictationLanguageLabel.label(forIdentifier: "zh-HK"), "yue")
         XCTAssertEqual(DictationLanguageLabel.label(forIdentifier: "yue-CN"), "yue")
-        // Every mapped label of v12's languages is one tinylid really has.
+        XCTAssertEqual(DictationLanguageLabel.label(forIdentifier: "zh-Hant-TW"), "zh")
+        // Norwegian's and Kurdish's written forms, which keyboards have a code each for.
+        XCTAssertEqual(DictationLanguageLabel.label(forIdentifier: "nb-NO"), "no")
+        XCTAssertEqual(DictationLanguageLabel.label(forIdentifier: "nn_NO"), "no")
+        XCTAssertEqual(DictationLanguageLabel.label(forIdentifier: "ckb-IQ"), "ku")
+        XCTAssertEqual(DictationLanguageLabel.label(forIdentifier: "ku-TR"), "ku")
+        // Every mapped label is one tinylid really has (Kurdish's by its variants).
         let lid = try XCTUnwrap(TinyLIDModel(data: try Data(contentsOf: TestResources.tinylidModelURL)))
-        for identifier in ["en-US", "ru_RU", "uk-UA", "es-ES", "it-IT", "pt-BR", "zh-Hans-CN", "zh-HK", "de-DE", "fr-FR", "ja-JP", "ko-KR", "uz-UZ", "fa-IR", "km-KH"] {
-            XCTAssertTrue(lid.languages.contains(DictationLanguageLabel.label(forIdentifier: identifier)), identifier)
+        let labels = Set(lid.languages.map { TinyASRLanguageCodes.label(of: $0) })
+        for identifier in ["en-US", "ru_RU", "uk-UA", "es-ES", "it-IT", "pt-BR", "zh-Hans-CN", "zh-HK", "zh-TW", "de-DE", "fr-FR", "ja-JP", "ko-KR", "uz-UZ", "fa-IR", "km-KH", "ar-SA", "nb-NO", "ckb-IQ", "sw-KE"] {
+            XCTAssertTrue(labels.contains(DictationLanguageLabel.label(forIdentifier: identifier)), identifier)
         }
-        // Arabic has a class since `dc720ee` (59 languages); one outside them has none: `other` stands for it.
-        XCTAssertTrue(lid.languages.contains(DictationLanguageLabel.label(forIdentifier: "ar-SA")))
-        XCTAssertFalse(lid.languages.contains(DictationLanguageLabel.label(forIdentifier: "sw-KE")))
-        XCTAssertTrue(lid.languages.contains("other"))
+        // A language outside them has no class: `other` stands for it.
+        XCTAssertFalse(labels.contains(DictationLanguageLabel.label(forIdentifier: "cy-GB")))
+        XCTAssertTrue(labels.contains("other"))
     }
 
     func testAudioStoreCapsAndDiscards() {

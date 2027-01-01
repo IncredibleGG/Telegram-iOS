@@ -111,6 +111,32 @@ final class TranscriptSegmentsTests: XCTestCase {
         XCTAssertEqual(third.segments.last, Segment(range: NSRange(location: 3, length: 2), start: 0.3, end: 0.5))
     }
 
+    /// Chinese and Japanese are written without spaces, a unit a character: each is a segment of its own (one segment
+    /// for a whole sentence left the trim handles and the highlight nothing to cut by), and so is a Latin word or a
+    /// number in them. Also across a commit and into the partial.
+    func testEachChineseCharacterIsASegment() {
+        var builder = TinyASRTranscriptBuilder()
+        let first = builder.apply([.commit([w("我", 0.0, 0.1), w("用", 0.1, 0.2, joins: true), w("Telegram", 0.2, 0.7, joins: true), w("聊", 0.7, 0.8, joins: true), w("天，", 0.8, 0.9, joins: true)])])
+        XCTAssertEqual(first.text, "我用Telegram聊天，")
+        XCTAssertEqual(first.segments, [
+            Segment(range: NSRange(location: 0, length: 1), start: 0.0, end: 0.1),
+            Segment(range: NSRange(location: 1, length: 1), start: 0.1, end: 0.2),
+            Segment(range: NSRange(location: 2, length: 8), start: 0.2, end: 0.7),
+            Segment(range: NSRange(location: 10, length: 1), start: 0.7, end: 0.8),
+            Segment(range: NSRange(location: 11, length: 2), start: 0.8, end: 0.9)
+        ])
+        let second = builder.apply([.commit([w("2026", 1.0, 1.5, joins: true), w("年", 1.5, 1.6, joins: true)]), .partial(open: [w("か", 1.6, 1.7, joins: true)], tail: [w("𠮷", 1.7, 1.8, joins: true)])])
+        XCTAssertEqual(second.text, "我用Telegram聊天，2026年か𠮷")
+        XCTAssertEqual(second.segments.suffix(4), [
+            Segment(range: NSRange(location: 13, length: 4), start: 1.0, end: 1.5),
+            Segment(range: NSRange(location: 17, length: 1), start: 1.5, end: 1.6),
+            Segment(range: NSRange(location: 18, length: 1), start: 1.6, end: 1.7),
+            Segment(range: NSRange(location: 19, length: 2), start: 1.7, end: 1.8)
+        ])
+        // The final text keeps its own.
+        XCTAssertEqual(builder.apply([.partial(open: [], tail: [])]).segments.count, 7)
+    }
+
     /// The session moves a transcript's times to where its audio started in the recording.
     func testOffsettingMovesOnlyTheTimes() {
         let transcript = DictationTranscript(finalized: "a b", volatile: "", segments: [

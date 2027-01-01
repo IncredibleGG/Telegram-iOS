@@ -13,9 +13,9 @@ enum TestResources {
         return URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(path)
     }
 
-    /// tinylid's model, gzipped in its submodule as the server serves it (since `dc720ee`), unzipped once per run.
+    /// tinylid's model, among tinyasr's own (its library has had tinylid in it since 2026-12-16).
     static var tinylidModelURL: URL {
-        return TestResources.unzipped("tinylid.bin", from: "third-party/tinylid/tinylid/tinylid.bin.gz")
+        return TestResources.modelURL("tinylid.bin")
     }
 
     /// The server's packs (the same files as tinyasr's `models`) and the languages each record lists: a line's own
@@ -36,6 +36,10 @@ enum TestResources {
     static var allPacks: [TinyASRPack] {
         return TestResources.packNames.map { TestResources.pack($0) }
     }
+
+    /// The Chinese pack, by its language's label (it writes it as "zh-Hans" or "zh-Hant"). Not one of `allPacks`, so that
+    /// the other tests choose among the packs they name.
+    static let chinesePack = TinyASRPack(name: "zh", languages: ["zh"])
 
     /// The pack whose record lists `language`, as the catalog picks it.
     static func pack(for language: String) -> TinyASRPack? {

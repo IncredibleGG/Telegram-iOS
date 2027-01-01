@@ -2,8 +2,9 @@ import Foundation
 import TinyLID
 
 /// tinylid: which language mono 16 kHz speech is in, as a probability for each of the model's classes (the model's own
-/// list: `dc720ee`'s 58 languages, ISO 639-1 codes, and `other` for any language outside them; v12 had 15; no silence
-/// class). A loaded model is immutable: any thread, shared.
+/// list: 77 languages in the file of tinyasr's `e20edf8`, ISO 639-1 codes, Kurdish as its two variants "ku-Sorani" and
+/// "ku-Kurmanji", and `other` for any language outside them; no silence class). The dictation's labels are languages:
+/// `labelled`. A loaded model is immutable: any thread, shared.
 public final class TinyLIDModel {
     private let handle: OpaquePointer
     /// The model's classes, in its order.
@@ -89,7 +90,8 @@ public final class TinyLIDModel {
 
     /// The one of `languages` that tinylid counts `language` as when only they are listed (`restricted`, the model
     /// file's close groups: Ukrainian with Russian listed): all of `language`'s probability lands on it. Nil when it
-    /// goes to `other` (none of them is close), when `language` is listed itself, or when the model has no class for it.
+    /// goes to `other` (none of them is close), when `language` is listed itself, or when the model has no class for it
+    /// (nor for "ku" itself: Kurdish's two are close only to each other).
     /// For `SpeechRouting.closeFolds` (the user, 2026-11-26).
     public func closeLanguage(of language: String, among languages: [String]) -> String? {
         guard !languages.contains(language), self.languages.contains(language) else {
@@ -97,5 +99,31 @@ public final class TinyLIDModel {
         }
         let folded = self.restricted([language: 1.0], to: languages)
         return languages.first(where: { (folded[$0] ?? 0.0) > 0.5 })
+    }
+
+    /// `scores` (from `predict` or `restricted`) by the dictation's labels (`TinyASRLanguageCodes.label(of:)`): a language
+    /// with a class for each of its variants is their sum ("ku-Sorani" and "ku-Kurmanji" → "ku", which is what packs,
+    /// routes and verdicts know). Any other class is its own label.
+    public static func labelled(_ scores: [String: Double]) -> [String: Double] {
+        var result: [String: Double] = [:]
+        for (name, score) in scores {
+            result[TinyASRLanguageCodes.label(of: name), default: 0.0] += score
+        }
+        return result
+    }
+
+    /// The variant heard, when the likeliest language in `scores` (from `predict`) is one with a class for each of its
+    /// variants: its label and its likeliest class ("ku", "ku-Sorani"), which is the pack's code to write it in
+    /// (`TinyASRFile`'s `preferredCodes`). They are languages of their own, not scripts to choose between. Nil for any
+    /// other language.
+    public static func heardVariant(_ scores: [String: Double]) -> (label: String, code: String)? {
+        // Ties by name, so the answer doesn't depend on the dictionary's order (as `SpeechVerdict.judge`).
+        func likeliest(_ scores: [String: Double]) -> String? {
+            return scores.max(by: { $0.value < $1.value || ($0.value == $1.value && $0.key > $1.key) })?.key
+        }
+        guard let label = likeliest(TinyLIDModel.labelled(scores)), let code = likeliest(scores.filter { TinyASRLanguageCodes.label(of: $0.key) == label }), code != label else {
+            return nil
+        }
+        return (label, code)
     }
 }

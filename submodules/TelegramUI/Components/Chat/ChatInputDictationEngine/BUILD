@@ -15,7 +15,7 @@ swift_library(
     ],
     deps = [
         "//third-party/tinyasr:TinyASR",
-        "//third-party/tinylid:TinyLID",
+        "//third-party/tinyasr:TinyLID",
     ],
     visibility = [
         "//visibility:public",
@@ -42,7 +42,6 @@ swift_test(
     data = [
         ":clips",
         "//third-party/tinyasr:models",
-        "//third-party/tinylid:model",
     ],
     deps = [
         ":ChatInputDictationEngine",

@@ -86,6 +86,19 @@ final class ChatInputDictationLanguagesTests: XCTestCase {
         XCTAssertFalse(ChatInputDictationLanguages.isSameLanguage("uk-UA", "ru-RU"))
     }
 
+    /// A keyboard's language is the one a pack writes, not always its identifier's code: Hong Kong's (and Macau's) is
+    /// Cantonese, a pack of its own ("yue"), any other Chinese one is "zh"; Norwegian's written forms are one language.
+    func testAHongKongKeyboardIsCantonese() {
+        XCTAssertFalse(ChatInputDictationLanguages.isSameLanguage("zh-HK", "zh-Hans"))
+        XCTAssertTrue(ChatInputDictationLanguages.isSameLanguage("yue", "zh-Hant-HK"))
+        XCTAssertTrue(ChatInputDictationLanguages.isSameLanguage("zh-Hant-TW", "zh-Hans"))
+        XCTAssertTrue(ChatInputDictationLanguages.isSameLanguage("nb-NO", "no"))
+        // Each is a candidate beside the other, and Telegram's own Chinese a language beside a Hong Kong keyboard.
+        XCTAssertEqual(self.identifiers(ChatInputDictationLanguages.candidates(currentKeyboard: "zh-HK", keyboards: ["zh-HK", "zh-Hans", "en-US"], transcribedLanguages: ["en", "yue", "zh"])), ["zh-HK", "zh-Hans", "en-US"])
+        XCTAssertEqual(ChatInputDictationLanguages.dictationKeyboards(inputModes: ["zh-HK"], appLanguage: "zh-hant"), ["zh-HK", "zh-hant"])
+        XCTAssertTrue(ChatInputDictationLanguages.isOffered(systemLanguage: "zh-Hant-HK", keyboards: [], checkedLanguages: [], transcribedLanguages: ["en", "yue"], hasDownloadedModel: false))
+    }
+
     func testEmojiAndDictationKeyboardsAreNotLanguages() {
         let languages = ChatInputDictationLanguages.candidates(currentKeyboard: "emoji", keyboards: ["emoji", "dictation"])
         XCTAssertEqual(self.identifiers(languages), [])

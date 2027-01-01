@@ -289,9 +289,11 @@ public final class TinyASRStream {
         case .frozen:
             clockFunction = { 0.0 }
         }
+        // The last argument, tinyasr's low-CPU mode (fewer and greedy re-decodes of the open sentence), stays off: by
+        // this clock a session already re-decodes the less the slower the phone is (`third-party/tinyasr/CLAUDE.md`).
         guard let session = codes.joined(separator: ",").withCString({ joined in
             startCode.withCString { start in
-                tinyasr_session_new(models.handle, joined, start, clockFunction, beam)
+                tinyasr_session_new(models.handle, joined, start, clockFunction, beam, 0)
             }
         }) else {
             return nil
@@ -343,7 +345,7 @@ private struct TinyASRFileWord: Decodable {
     let text: String
     let start: Double
     let end: Double
-    /// Written without a space before it (Khmer syllables); absent otherwise.
+    /// Written without a space before it (Khmer syllables, Chinese and Japanese characters); absent otherwise.
     let join: Bool?
 }
 
@@ -354,15 +356,14 @@ public final class TinyASRFile {
     private let file: OpaquePointer
 
     /// Nil when tinyasr won't take it (the pack has no code for one of `languages`, the dictation's labels, or doesn't
-    /// start in one). `preferredCodes` as for a stream. The samples (16 kHz mono) are copied.
+    /// start in one). `preferredCodes` as for a stream. The samples (16 kHz mono) are copied, and let go as they are
+    /// written.
     public init?(models: TinyASRModels, samples: [Float], languages: [String], beam: UInt32, preferredCodes: [String: String] = [:]) {
         guard !languages.isEmpty, let codes = models.codes(for: languages, preferred: preferredCodes) else {
             return nil
         }
-        let handle: OpaquePointer? = samples.withUnsafeBufferPointer { audio in
-            codes.joined(separator: ",").withCString { joined in
-                tinyasr_file_new(models.handle, audio.baseAddress, audio.count, joined, beam)
-            }
+        let handle: OpaquePointer? = codes.joined(separator: ",").withCString { joined in
+            tinyasr_file_new(models.handle, joined, beam)
         }
         guard let handle else {
             return nil
@@ -373,6 +374,14 @@ public final class TinyASRFile {
             tinyasr_file_free(handle)
             return nil
         }
+        // All the audio at once, as until version 9 (whose files take it in pieces, `tinyasr_file_next` answering NULL
+        // when it needs more): at `e20edf8` a piece that ends in the silence right before someone starts to speak loses
+        // their first word (2 of 61 offsets of a clip against 3 s pieces), and a file given whole never does. Nothing is
+        // recognized here: `next` does it, piece by piece.
+        samples.withUnsafeBufferPointer { audio in
+            tinyasr_file_push(handle, audio.baseAddress, audio.count)
+        }
+        tinyasr_file_finish(handle)
         self.models = models
         self.file = handle
     }

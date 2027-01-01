@@ -1,8 +1,8 @@
 import XCTest
 import ChatInputDictation
 
-/// A language a model writes in several codes (tinyasr 6: Uzbek's scripts, Arabic's dialects): Transcription's variant
-/// menu, its order and its names (the guide of 2026-11-24, §3.2; the user: "Follow the guide").
+/// A language a model writes in several codes (tinyasr 6: Uzbek's scripts, Arabic's dialects; 9: Chinese's scripts):
+/// Transcription's variant menu, its order and its names (the guide of 2026-11-24, §3.2; the user: "Follow the guide").
 final class SpeechModelVariantsTests: XCTestCase {
     private let english = Locale(identifier: "en")
     private let mixed: (String) -> String = { "\($0) (Mixed)" }
@@ -50,6 +50,21 @@ final class SpeechModelVariantsTests: XCTestCase {
         XCTAssertEqual(title("ar-IQ", "Arabic"), "Arabic (Iraq)")
         XCTAssertEqual(title("ar-Levantine", "Arabic"), "Arabic (Levantine)")
         XCTAssertEqual(title("ar-Gulf", "Arabic"), "Arabic (Gulf)")
+    }
+
+    /// Chinese is named as the system names it in each script, in any language of the app's: not the language with the
+    /// script's own name in parentheses ("Chinese (Simplified Han)", "中文 (繁體中文)").
+    func testChineseIsNamedAsTheSystemDoes() {
+        func menu(_ codes: [String], _ language: String) -> [String] {
+            let locale = Locale(identifier: language)
+            let title = locale.localizedString(forLanguageCode: "zh") ?? "zh"
+            return SpeechModelVariants.menu(of: "zh", in: codes, languageTitle: title, locale: locale, mixed: self.mixed).map(\.title)
+        }
+        XCTAssertEqual(menu(["zh-Hans", "zh-Hant"], "en"), ["Chinese, Simplified", "Chinese, Traditional"])
+        XCTAssertEqual(menu(["zh-hant", "zh-hans"], "zh-Hant"), ["簡體中文", "繁體中文"])
+        XCTAssertEqual(menu(["zh-Hans", "zh-Hant"], "zh-Hans"), ["简体中文", "繁体中文"])
+        XCTAssertEqual(SpeechModelVariants.current(of: "zh", in: ["zh-hans", "zh-hant"], picked: [:]), "zh-hans")
+        XCTAssertEqual(SpeechModelVariants.current(of: "zh", in: ["zh-hans", "zh-hant"], picked: ["zh": "zh-Hant"]), "zh-hant")
     }
 
     /// The variant in use: the one picked, if the model has it (whatever its case), else the default. Its name is the

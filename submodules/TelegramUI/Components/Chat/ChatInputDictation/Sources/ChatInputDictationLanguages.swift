@@ -267,7 +267,8 @@ public struct ChatInputDictationLanguages: Equatable {
         return matching.first
     }
 
-    /// Whether two locale identifiers ("ru-RU", "ru_RU", "ru") name the same language.
+    /// Whether two locale identifiers ("ru-RU", "ru_RU", "ru") name the same language, as the dictation tells them apart
+    /// (`languageCode`).
     public static func isSameLanguage(_ lhs: String, _ rhs: String) -> Bool {
         return ChatInputDictationLanguages.languageCode(lhs) == ChatInputDictationLanguages.languageCode(rhs)
     }
@@ -276,7 +277,9 @@ public struct ChatInputDictationLanguages: Equatable {
         return identifier.contains("-") || identifier.contains("_")
     }
 
-    static func languageCode(_ identifier: String) -> String {
-        return identifier.split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map { String($0).lowercased() } ?? identifier
+    /// The language a locale identifier names, as the packs do (`DictationLanguageLabel`): "ru-RU" → "ru". Not always the
+    /// identifier's own code: a Hong Kong keyboard ("zh-HK") is Cantonese ("yue"), a Bokmål one ("nb-NO") Norwegian ("no").
+    public static func languageCode(_ identifier: String) -> String {
+        return DictationLanguageLabel.label(forIdentifier: identifier)
     }
 }

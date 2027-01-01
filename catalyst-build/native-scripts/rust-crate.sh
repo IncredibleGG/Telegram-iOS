@@ -9,7 +9,7 @@
 # the crate's objects and duplicate it (see third-party/tinyasr/BUILD).
 #
 # Usage: sh catalyst-build/native-scripts/rust-crate.sh <name> <crate dir> <output package dir>
-# Output: catalyst-build/native/<output package dir>/lib<name>.a (+ include/<name>.h copy)
+# Output: catalyst-build/native/<output package dir>/lib<name>.a (+ a copy of the crate's include/*.h)
 set -eu
 
 NAME="$1"
@@ -73,7 +73,8 @@ echo "== $NAME: installing outputs to $OUT"
 cp -f "$BUILT" "$OUT/lib$NAME.a"
 if [ -f "$SRC_CRATE/include/$NAME.h" ]; then
     mkdir -p "$OUT/include"
-    cp -f "$SRC_CRATE/include/$NAME.h" "$OUT/include/$NAME.h"
+    # tinyasr has two: tinyasr.h and tinylid.h.
+    cp -f "$SRC_CRATE"/include/*.h "$OUT/include/"
 fi
 
 echo "== $NAME: verifying"

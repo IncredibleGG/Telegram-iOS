@@ -5,7 +5,12 @@ import Foundation
 /// tinyasr's packs name their own codes, the label itself for most ("ru") but not all ("uz-Latn", "uz-Cyrl"):
 /// `TinyASRLanguageCodes` maps between them.
 public enum DictationLanguageLabel {
-    /// tinylid v12's classes are ISO 639-1 codes, plus `yue` for Cantonese (`EngineValuesTests.testLabelsAreTheModels`
+    /// Codes keyboards and locales name a language by where tinylid and the packs have another: Norwegian's two written
+    /// forms are one language ("no"; the pack writes either, "no-Bokmål" or "no-Nynorsk"), as Kurdish's Sorani and
+    /// Kurmanji are ("ku").
+    private static let renames: [String: String] = ["nb": "no", "nn": "no", "ckb": "ku", "kmr": "ku"]
+
+    /// tinylid's classes are ISO 639-1 codes, plus `yue` for Cantonese (`EngineValuesTests.testLabelsAreTheModels`
     /// checks the mapped labels against the real model). A language it has no class for keeps its own code; in a
     /// dictation `other` on top stands for the keyboard's or the system's language (`SpeechVerdict.judge`'s
     /// `otherFallback`).
@@ -16,6 +21,6 @@ public enum DictationLanguageLabel {
         if code == "zh", parts.dropFirst().contains(where: { ["HK", "MO"].contains($0.uppercased()) }) {
             return "yue"
         }
-        return code
+        return DictationLanguageLabel.renames[code] ?? code
     }
 }

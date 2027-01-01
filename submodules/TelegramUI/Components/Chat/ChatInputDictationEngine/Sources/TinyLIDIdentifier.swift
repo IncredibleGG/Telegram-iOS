@@ -25,9 +25,9 @@ public final class TinyLIDIdentifier: DictationLanguageIdentifying {
                 completion(model.map { model in
                     let scores = model.predict(samples, exact: exact)
                     if let restrictedTo {
-                        return model.restricted(scores, to: restrictedTo)
+                        return TinyLIDModel.labelled(model.restricted(scores, to: restrictedTo))
                     }
-                    return scores
+                    return TinyLIDModel.labelled(scores)
                 })
             }
         }

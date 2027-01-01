@@ -14,9 +14,9 @@ final class MessageTranscriberTests: XCTestCase {
         var downloadProgress: [Double?] = []
     }
 
-    /// `prepare`: what a step's models answer (the app downloads them); all present unless given. The default route's
-    /// candidates are en, ru.
-    private func transcribe(_ samples: [Float], store: DictationModelStore? = nil, cancelAfterFirstUpdate: Bool = false, configure: (inout MessageTranscriber.Configuration) -> Void = { _ in }, prepare: ((MessageTranscriber.Need, (Double) -> Void) -> Bool)? = nil) -> Run {
+    /// `prepare`: what a step's models answer (the app downloads them); all present unless given. `packs`: the ones
+    /// offered. The default route's candidates are en, ru.
+    private func transcribe(_ samples: [Float], packs: [TinyASRPack] = TestResources.allPacks, store: DictationModelStore? = nil, cancelAfterFirstUpdate: Bool = false, configure: (inout MessageTranscriber.Configuration) -> Void = { _ in }, prepare: ((MessageTranscriber.Need, (Double) -> Void) -> Bool)? = nil) -> Run {
         let queue = DispatchQueue(label: "MessageTranscriberTests")
         var run = Run()
         let needsLock = NSLock()
@@ -24,8 +24,8 @@ final class MessageTranscriberTests: XCTestCase {
         var configuration = MessageTranscriber.Configuration()
         configuration.beam = 4
         configure(&configuration)
-        let transcriber = MessageTranscriber(store: store ?? DictationModelStore(locations: DictationModelStoreTests.embeddedLocations()), routing: {
-            SpeechRouting(packs: TestResources.allPacks, downloaded: [], candidates: ["en", "ru"], systemLanguages: [], siblingRule: false)
+        let transcriber = MessageTranscriber(store: store ?? DictationModelStore(locations: DictationModelStoreTests.embeddedLocations(packs)), routing: {
+            SpeechRouting(packs: packs, downloaded: [], candidates: ["en", "ru"], systemLanguages: [], siblingRule: false)
         }, prepare: { need, progress in
             needsLock.lock()
             needs.append(need)
@@ -164,6 +164,54 @@ final class MessageTranscriberTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(MessageTranscriberTests.share(text, 0x0041 ... 0x024F), 0.8, text)
     }
 
+    /// A Chinese message: Simplified, or Traditional when that is the variant picked in Speech to Text; written without
+    /// spaces, each character a word with its time, which playback highlights.
+    func testChineseIsTranscribedLocallyInTheScriptPicked() {
+        for (picked, expected) in [([:], "还在下雨，所以我想留在家里看书"), (["zh": "zh-Hant"], "還在下雨，所以我想留在家裡看書")] as [([String: String], String)] {
+            let run = self.transcribe(TestResources.clip("zh.wav"), packs: TestResources.allPacks + [TestResources.chinesePack], configure: { configuration in
+                configuration.preferredCodes = picked
+            })
+            guard case let .transcribed(language, text, words)? = run.outcome else {
+                XCTFail("\(picked) \(String(describing: run.outcome)) \(run.logs)")
+                continue
+            }
+            XCTAssertEqual(language, "zh")
+            XCTAssertTrue(text.contains(expected), text)
+            XCTAssertNil(text.rangeOfCharacter(from: .whitespacesAndNewlines), text)
+            XCTAssertGreaterThanOrEqual(words.count, 18, "\(words)")
+            XCTAssertEqual(TranscriptionWordTimings(words: words).ranges(in: text)?.count, words.count)
+        }
+    }
+
+    /// Kurdish's variants are languages of their own, which tinylid tells apart: a message is written in the one heard,
+    /// whatever was picked. No clip is Kurdish, so the text is what tinyasr writes of this one in each.
+    func testKurdishIsWrittenInTheVariantHeard() throws {
+        let clip = TestResources.clip("ru.wav")
+        let models = try TinyASRModels(asr: try Data(contentsOf: TestResources.modelURL("ku.tzf")), vad: try Data(contentsOf: TestResources.voiceActivityModelURL))
+        var expected: [String: String] = [:]
+        for code in ["ku-Sorani", "ku-Kurmanji"] {
+            let file = try XCTUnwrap(TinyASRFile(models: models, samples: clip, languages: ["ku"], beam: 4, preferredCodes: ["ku": code]))
+            var words: [TinyASRWord] = []
+            while let piece = file.next() {
+                words += piece
+            }
+            expected[code] = TinyASRWord.joinedText(words)
+        }
+        XCTAssertNotEqual(expected["ku-Sorani"], expected["ku-Kurmanji"])
+        for (heard, other) in [("ku-Sorani", "ku-Kurmanji"), ("ku-Kurmanji", "ku-Sorani")] {
+            let run = self.transcribe(clip, packs: [TinyASRPack(name: "ku", languages: ["ku"])], configure: { configuration in
+                configuration.identify = { _ in [heard: 0.5, other: 0.3, "ar": 0.2] }
+                configuration.preferredCodes = ["ku": other]
+            })
+            guard case let .transcribed(language, text, _)? = run.outcome else {
+                XCTFail("\(heard) \(String(describing: run.outcome)) \(run.logs)")
+                continue
+            }
+            XCTAssertEqual(language, "ku")
+            XCTAssertEqual(text, expected[heard], heard)
+        }
+    }
+
     /// The app downloads what each step needs before it runs: tinylid, then the route's pack (with the VAD).
     func testPrepareIsAskedForEachStepInOrder() {
         let run = self.transcribe(TestResources.clip("ru.wav"), prepare: { _, progress in
@@ -191,7 +239,7 @@ final class MessageTranscriberTests: XCTestCase {
         XCTAssertEqual(run.updates, [])
     }
 
-    /// Arabic, which no pack of these five writes: tinylid `dc720ee` names it (v12 heard `other`).
+    /// Arabic, which no pack of these five writes: tinylid names it (v12 heard `other`).
     func testArabicMessageGoesToTheServer() {
         let run = self.transcribe(TestResources.clip("ar.wav"))
         XCTAssertEqual(run.outcome, .server(.otherLanguage("ar")), "\(run.logs)")

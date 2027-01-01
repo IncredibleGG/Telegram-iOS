@@ -35,7 +35,7 @@ public final class MessageTranscriber {
         public var identifierWait: Double = 30.0
         public var beam: UInt32 = DictationDeviceCapability.beamWidth
         /// The pack's code for a label that has several (`TinyASRLanguageCodes`: "uz": "uz-Cyrl", picked in Speech to
-        /// Text); none: the model's default.
+        /// Text); none: the model's default. A variant tinylid tells apart itself (Kurdish's) is written as heard instead.
         public var preferredCodes: [String: String] = [:]
         /// The text so far is reported at most this often (seconds).
         public var updateInterval: Double = 0.5
@@ -202,7 +202,7 @@ public final class MessageTranscriber {
         let routing = self.routing()
 
         // Which language: tinylid on the speech of the first 90 s, waited for at most `identifierWait` the first time.
-        var scores: [String: Double]?
+        var heard: [String: Double]?
         let head = Array(samples.prefix(Int(self.configuration.head * rate)))
         let ranges = SpeechTrim.keptRanges(of: head, limitSamples: Int(self.configuration.languageWindow * rate))
         let speechSamples = ranges.reduce(0) { $0 + $1.count }
@@ -215,9 +215,9 @@ public final class MessageTranscriber {
                 window += head[range]
             }
             if let identify = self.configuration.identify {
-                scores = identify(window)
+                heard = identify(window)
             } else if self.prepare(.languageIdentifier, wait: self.configuration.identifierWait, callbackQueue: callbackQueue, downloadProgress: downloadProgress), let identifier = self.languageIdentifier() {
-                scores = identifier.predict(window, exact: false)
+                heard = identifier.predict(window, exact: false)
             } else {
                 self.log?("tinylid isn't here after \(String(format: "%.1f", self.configuration.identifierWait)) s or can't be had: the default route")
             }
@@ -228,7 +228,8 @@ public final class MessageTranscriber {
             return .cancelled
         }
 
-        // The route (`decide`).
+        // The route (`decide`), by the languages' labels.
+        let scores = heard.map(TinyLIDModel.labelled)
         let decision = MessageTranscriber.decide(scores: scores, speechSeconds: speech, routing: routing, sureBar: self.configuration.sureBar)
         if let scores, !scores.isEmpty {
             self.log?("language: \(MessageTranscriber.describe(scores)) → \(decision.route.map(MessageTranscriber.describe) ?? "server")")
@@ -261,7 +262,12 @@ public final class MessageTranscriber {
             self.log?("\(pack.name) doesn't load → server")
             return .server(.noModel)
         }
-        guard let file = TinyASRFile(models: models, samples: samples, languages: languages, beam: self.configuration.beam, preferredCodes: self.configuration.preferredCodes) else {
+        // Where tinylid tells a language's variants apart, the one it heard, over the one picked (as on Android).
+        var preferredCodes = self.configuration.preferredCodes
+        if let variant = heard.flatMap(TinyLIDModel.heardVariant) {
+            preferredCodes[variant.label] = variant.code
+        }
+        guard let file = TinyASRFile(models: models, samples: samples, languages: languages, beam: self.configuration.beam, preferredCodes: preferredCodes) else {
             self.log?("tinyasr refused \(languages.joined(separator: ",")) → server")
             return .server(.failed)
         }

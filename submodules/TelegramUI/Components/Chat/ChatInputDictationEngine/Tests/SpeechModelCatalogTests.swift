@@ -51,6 +51,33 @@ final class SpeechModelCatalogTests: XCTestCase {
         XCTAssertEqual(SpeechModelCatalogTests.serverRecords[2].line, "en,ru,uk")
     }
 
+    /// The Chinese pack's codes are its two scripts: one language, "zh", whichever way the record lists them. Cantonese is
+    /// another pack's.
+    func testTheChineseRecordIsOneLanguagesPack() {
+        let chinese = SpeechModelRecord(documentId: 1, languages: ["zh-hans", "zh-hant"], version: 9, size: 1, fileName: "zh.tzf.gz")
+        let cantonese = SpeechModelRecord(documentId: 2, languages: ["yue"], version: 9, size: 1, fileName: "yue.tzf.gz")
+        let catalog = SpeechModelCatalog(records: [chinese, cantonese])
+        XCTAssertEqual(chinese.pack, TinyASRPack(name: "zh", languages: ["zh"]))
+        XCTAssertEqual(chinese.line, "zh")
+        XCTAssertEqual(catalog.packLanguages, ["zh", "yue"])
+        XCTAssertEqual(catalog.pack(for: "zh"), chinese)
+        XCTAssertEqual(catalog.pack(for: "yue"), cantonese)
+    }
+
+    /// tinypar, listed since tinyasr 8 (Android's `DictationModels.PAR`): the paragraphs' model is no pack, so it offers no
+    /// language and no row, and nothing downloads it.
+    func testTheParagraphModelIsNoPack() {
+        let paragraphs = SpeechModelRecord(documentId: 99, languages: ["tinypar"], version: 9, size: 1, fileName: "tinypar.tpar.gz")
+        XCTAssertNil(paragraphs.pack)
+        XCTAssertEqual(paragraphs.line, "tinypar")
+        let catalog = SpeechModelCatalog(records: SpeechModelCatalogTests.serverRecords + [paragraphs])
+        XCTAssertEqual(catalog.packs, SpeechModelCatalog(records: SpeechModelCatalogTests.serverRecords).packs)
+        XCTAssertFalse(catalog.packLanguages.contains("tinypar"))
+        XCTAssertFalse(catalog.listedPackLanguages.contains("tinypar"))
+        // Alone it offers nothing (the "ready" a pack makes).
+        XCTAssertEqual(SpeechModelCatalog(records: [paragraphs]).packs, [])
+    }
+
     /// The server lists version 2's Uzbek record ("uz") beside version 3's ("uz-cyrl", "uz-latin-russian", "uz-latn";
     /// seen 2026-11-24, version 2 first): one line, so one pack, the newest. Before, `pack(for: "uz")` took version 2,
     /// whose file version 3's download then replaces (fetched again at the next dictation), and Speech to Text's
