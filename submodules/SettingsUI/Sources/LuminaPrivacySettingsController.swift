@@ -18,7 +18,7 @@ import AccountContext
 // signal, toggles round-tripping through updateLuminaSettingsInteractively
 // (submodules/TelegramUIPreferences/Sources/LuminaSettings.swift).
 //
-// The chat-lock fallback code is the one exception: like the translation provider API keys in
+// The chat-lock code is the one exception: like the translation provider API keys in
 // LuminaTranslateSettingsController.swift, it lives in LuminaKeychain (never LuminaSettings —
 // see LuminaKeychain.swift's header), read fresh on every entries rebuild and written on every
 // keystroke via LuminaKeychain.set, which needs no promise/state of its own.
@@ -116,11 +116,11 @@ private enum LuminaPrivacySettingsEntry: ItemListNodeEntry {
         case .chatLockHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: LuminaL10n.tr("CHAT LOCK"), sectionId: self.section)
         case let .chatLockCode(value):
-            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: LuminaL10n.tr("Secret Code")), text: value, placeholder: LuminaL10n.tr("Fallback code"), type: .password, sectionId: self.section, textUpdated: { value in
+            return ItemListSingleLineInputItem(presentationData: presentationData, systemStyle: .glass, title: NSAttributedString(string: LuminaL10n.tr("Secret Code")), text: value, placeholder: LuminaL10n.tr("Not set"), type: .password, sectionId: self.section, textUpdated: { value in
                 arguments.updateChatLockCode(value)
             }, action: {})
         case .chatLockFooter:
-            return ItemListTextItem(presentationData: presentationData, text: .plain(LuminaL10n.tr("Locked chats are unlocked with Face ID / passcode. This optional code is a fallback only. It is stored in this device's Keychain, never in Telegram and never synced. Leave empty to remove it.")), sectionId: self.section)
+            return ItemListTextItem(presentationData: presentationData, text: .plain(LuminaL10n.tr("Locked chats are hidden from the chat list and from search. To show them, type this code into the search field at the top of the chat list. They stay visible until you close LuminaGram completely. The code is kept in this device's Keychain, never in Telegram and never synced. Leave it empty to remove it; locked chats are then shown again.")), sectionId: self.section)
         case .messageWidgetsHeader:
             return ItemListSectionHeaderItem(presentationData: presentationData, text: LuminaL10n.tr("MESSAGE WIDGETS"), sectionId: self.section)
         case let .disableMessageWidgets(value):

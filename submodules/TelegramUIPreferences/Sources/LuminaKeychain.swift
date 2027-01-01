@@ -143,8 +143,9 @@ public enum LuminaKeychainKey {
         return "translateKey_\(providerId)"
     }
 
-    // LocalAuthentication (Face ID/passcode) is the primary chat-lock gate; this is only
-    // the fallback PIN, so it belongs in the Keychain, not LuminaSettings.lockedChats.
+    // The secret code that shows the locked chats again when it is typed into the search field
+    // (LuminaChatLock.swift). A secret, so it is kept here and not next to
+    // LuminaSettings.lockedChats.
     public static let chatLockCode = "chatLockCode"
 
     // 16 random bytes generated once per install (SecRandomCopyBytes) for the AdShield keyed hashes and file

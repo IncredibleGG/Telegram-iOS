@@ -176,9 +176,8 @@ public struct LuminaSettings: Codable, Equatable {
     //   messages show the way upstream shows them under its server kill switch (unsupported media
     //   with the caption) and no widget code runs. Default false = upstream behavior (widgets on).
     public var disableMessageWidgets: Bool
-    // Dialog ids hidden from the chat list until unlocked. The unlock gate itself is
-    // LocalAuthentication (Face ID/passcode), not a stored code - see LuminaKeychain.swift
-    // for chatLockCode, used only as a LocalAuthentication fallback.
+    // Dialog ids hidden from the chat list and from search until the secret code is typed into
+    // the search field - see LuminaChatLock.swift, and LuminaKeychain.swift for chatLockCode.
     public var lockedChats: [Int64]
 
     // MARK: Utility & interface
