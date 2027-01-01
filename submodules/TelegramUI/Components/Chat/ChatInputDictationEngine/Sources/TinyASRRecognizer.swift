@@ -47,12 +47,12 @@ public final class TinyASRRecognizer: DictationRecognizing {
     /// A recognizer for a route's `languages` (the dictation's labels, the most likely first: it starts in that one) on
     /// `pack`, loaded from `store`, with `beam` for its full-context passes; `preferredCodes`: the pack's code for a label
     /// that has several (`TinyASRLanguageCodes`: "uz": "uz-Cyrl", from the person's keyboard). Fails with `.unavailable`
-    /// when its files aren't there or don't load.
-    public static func make(languages: [String], pack: TinyASRPack, store: DictationModelStore, beam: UInt32, preferredCodes: [String: String] = [:], callbacks: DictationRecognizerCallbacks, completion: @escaping (Result<DictationRecognizing, DictationFailure>) -> Void) {
+    /// when its files aren't there or don't load. `clock`: what times its re-decodes (tests: `.frozen`).
+    public static func make(languages: [String], pack: TinyASRPack, store: DictationModelStore, beam: UInt32, clock: TinyASRClock = .wall, preferredCodes: [String: String] = [:], callbacks: DictationRecognizerCallbacks, completion: @escaping (Result<DictationRecognizing, DictationFailure>) -> Void) {
         let start = CFAbsoluteTimeGetCurrent()
         let names = languages.joined(separator: ",")
         store.recognizerModels(pack) { models in
-            guard let models, let first = languages.first, let stream = TinyASRStream(models: models, languages: languages, startLanguage: first, beam: beam, preferredCodes: preferredCodes) else {
+            guard let models, let first = languages.first, let stream = TinyASRStream(models: models, languages: languages, startLanguage: first, beam: beam, clock: clock, preferredCodes: preferredCodes) else {
                 store.log?("tinyasr: can't start \(names) on \(pack.name)")
                 completion(.failure(.unavailable))
                 return

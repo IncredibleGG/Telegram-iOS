@@ -35,7 +35,9 @@ final class DictationReplayTests: XCTestCase {
 
     /// `system`: what a system recognizer would take (none runs in a test: such a route fails as unavailable).
     /// `otherFallback`: what tinylid's `other` counts for (the session's keyboard or system language).
-    private func dictate(_ samples: [Float], candidates: [String], packs: [TinyASRPack] = TestResources.allPacks, system: Set<String> = [], otherFallback: String? = nil, paced: Bool = true, noAnswerTimeout: Double? = nil, downloaded: Set<TinyASRPack> = [], restrictedTo: [String]? = nil) -> Outcome {
+    /// `clock`: what times tinyasr's re-decodes. On the wall clock (the app's) a slow machine re-decodes less often, and a
+    /// word can come out otherwise: two dictations whose texts are compared run on `.frozen`.
+    private func dictate(_ samples: [Float], candidates: [String], packs: [TinyASRPack] = TestResources.allPacks, system: Set<String> = [], otherFallback: String? = nil, paced: Bool = true, noAnswerTimeout: Double? = nil, downloaded: Set<TinyASRPack> = [], restrictedTo: [String]? = nil, clock: TinyASRClock = .wall) -> Outcome {
         let queue = DispatchQueue(label: "DictationReplayTests")
         let store = DictationModelStore(locations: DictationModelStoreTests.embeddedLocations(packs))
         let routing = SpeechRouting(packs: packs, downloaded: downloaded, candidates: candidates, systemLanguages: system, siblingRule: true)
@@ -48,7 +50,7 @@ final class DictationReplayTests: XCTestCase {
                 completion(.failure(.unavailable))
                 return {}
             }
-            TinyASRRecognizer.make(languages: languages, pack: pack, store: store, beam: 4, callbacks: callbacks, completion: completion)
+            TinyASRRecognizer.make(languages: languages, pack: pack, store: store, beam: 4, clock: clock, callbacks: callbacks, completion: completion)
             return {}
         }, transcribeFile: { route, samples, completion in
             guard case let .pack(pack, languages) = route else {
@@ -349,13 +351,14 @@ final class DictationReplayTests: XCTestCase {
 
     /// The user's words (2026-11-18): "When the language detected is 'other', we should use the keyboard language (if
     /// available), then system language". On speech tinylid hears as a language, a fallback changes nothing: the clip
-    /// is dictated with no fallback twice (the replay is deterministic, so a difference below is the fallback's), then
+    /// is dictated with no fallback twice (on a frozen clock the replay is deterministic, so a difference below is the
+    /// fallback's), then
     /// with each of `fallbacks`; the languages confirmed, the final route and the text must be the same. The checks
     /// where `other` was tinylid's top class are printed (REPLAY lines), so a pass can be told from one where `other`
     /// never came up.
     private func assertAFallbackChangesNothing(_ samples: [Float], candidates: [String], fallbacks: [String], name: String, file: StaticString = #filePath, line: UInt = #line) {
-        let baseline = self.dictate(samples, candidates: candidates)
-        let again = self.dictate(samples, candidates: candidates)
+        let baseline = self.dictate(samples, candidates: candidates, clock: .frozen)
+        let again = self.dictate(samples, candidates: candidates, clock: .frozen)
         XCTAssertNil(baseline.failure, name, file: file, line: line)
         XCTAssertEqual(again.text, baseline.text, "\(name): two dictations with no fallback differ", file: file, line: line)
         XCTAssertEqual(again.confirmed, baseline.confirmed, "\(name): two dictations with no fallback differ", file: file, line: line)
@@ -367,7 +370,7 @@ final class DictationReplayTests: XCTestCase {
             print("REPLAY \(name)   \(check)")
         }
         for fallback in fallbacks {
-            let outcome = self.dictate(samples, candidates: candidates, otherFallback: fallback)
+            let outcome = self.dictate(samples, candidates: candidates, otherFallback: fallback, clock: .frozen)
             print("REPLAY \(name) other → \(fallback): confirmed \(outcome.confirmed), route \(DictationReplayTests.describe(outcome.route)), text: \(outcome.text ?? "-")")
             for check in outcome.logs where check.hasPrefix("check ") || check.hasPrefix("confirmed ") || check.hasPrefix("switch ") {
                 print("REPLAY \(name)   \(check)")
@@ -417,8 +420,8 @@ final class DictationReplayTests: XCTestCase {
         // guide's §7.3, since 2026-11-25), and the stop's pass runs only on a pack on the device.
         let downloaded: Set<TinyASRPack> = [TestResources.pack("en-es-it-pt")]
         let listed = SpeechRouting(packs: TestResources.allPacks, downloaded: downloaded, candidates: ["en", "ru"], systemLanguages: [], siblingRule: true).identifiableLanguages(keyboardLanguages: ["en", "ru"], systemLanguage: nil)
-        let baseline = self.dictate(audio, candidates: ["en", "ru"], downloaded: downloaded, restrictedTo: listed)
-        let outcome = self.dictate(audio, candidates: ["en", "ru"], otherFallback: "ru", downloaded: downloaded, restrictedTo: listed)
+        let baseline = self.dictate(audio, candidates: ["en", "ru"], downloaded: downloaded, restrictedTo: listed, clock: .frozen)
+        let outcome = self.dictate(audio, candidates: ["en", "ru"], otherFallback: "ru", downloaded: downloaded, restrictedTo: listed, clock: .frozen)
         for (name, run) in [("no fallback", baseline), ("other → ru", outcome)] {
             print("REPLAY pt cut at \(String(format: "%.2f", Double(cut) / 16000.0)) s, \(name): confirmed \(run.confirmed), route \(DictationReplayTests.describe(run.route)), text: \(run.text ?? "-")")
             for line in run.logs where line.hasPrefix("check ") || line.hasPrefix("confirmed ") || line.hasPrefix("switch ") || line.hasPrefix("the last check") || line.hasPrefix("audio ended") {
