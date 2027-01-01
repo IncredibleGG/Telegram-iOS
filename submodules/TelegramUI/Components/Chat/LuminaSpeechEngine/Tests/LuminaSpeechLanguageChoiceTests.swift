@@ -36,4 +36,19 @@ final class LuminaSpeechLanguageChoiceTests: XCTestCase {
         XCTAssertEqual(LuminaSpeechLanguageChoice.choose(speechSeconds: 1.0, probabilities: [:], textLanguage: nil, interfaceLanguage: "en", downloadedLanguages: ["en"]), LuminaSpeechLanguageChoice.Choice(language: nil, how: .unknown))
         XCTAssertEqual(LuminaSpeechLanguageChoice.choose(speechSeconds: 1.0, probabilities: ["other": 1.0], textLanguage: "zh", interfaceLanguage: "en", downloadedLanguages: []), LuminaSpeechLanguageChoice.Choice(language: "zh", how: .text))
     }
+
+    /// A language without a name isn't chosen, however clearly it is heard. But it is known that there is one.
+    func testALanguageWithoutAName() {
+        let heard: [(probabilities: [String: Double], isOther: Bool)] = [
+            (["other": 0.9, "en": 0.05], true),
+            (["other": 0.40, "en": 0.06], true),
+            (["other": 0.39, "en": 0.06], false),
+            (["fr": 0.3, "de": 0.3], false),
+            ([:], false)
+        ]
+        for (probabilities, isOther) in heard {
+            XCTAssertEqual(LuminaSpeechLanguageChoice.choose(speechSeconds: 6.0, probabilities: probabilities, textLanguage: nil, interfaceLanguage: "en", downloadedLanguages: []), LuminaSpeechLanguageChoice.Choice(language: nil, how: .unknown), "\(probabilities)")
+            XCTAssertEqual(LuminaSpeechLanguageChoice.isOtherLanguage(probabilities: probabilities), isOther, "\(probabilities)")
+        }
+    }
 }

@@ -89,4 +89,11 @@ public enum LuminaSpeechLanguageChoice {
         }
         return Choice(language: nil, how: .unknown)
     }
+
+    /// Whether that is why nothing was chosen: a language is heard, and it is none of those tinylid has a name for.
+    /// Another engine may still understand it.
+    public static func isOtherLanguage(probabilities: [String: Double]) -> Bool {
+        // As sure as it has to be of a language that no hint speaks for.
+        return (probabilities["other"] ?? 0.0) >= 0.40
+    }
 }

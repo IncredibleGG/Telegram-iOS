@@ -367,11 +367,13 @@ final class LuminaTranscriber {
                     guard let self, let job else {
                         return
                     }
-                    guard let language else {
+                    if let language {
+                        self.write(job, samples, language: language, ticket: ticket)
+                    } else if LuminaSpeechLanguageChoice.isOtherLanguage(probabilities: heard.probabilities) {
+                        self.writeUnnamed(job, samples, ticket: ticket)
+                    } else {
                         self.fail(job, .unknownLanguage)
-                        return
                     }
-                    self.write(job, samples, language: language, ticket: ticket)
                 })
             case let .failure(failure):
                 self.recognizerFailed(job, failure)
@@ -508,6 +510,29 @@ final class LuminaTranscriber {
                 case .noSpeech, .failed:
                     self.fail(job, .appleSpeech(failure))
                 }
+            })
+        }))
+    }
+
+    /// tinylid hears a language it has no name for, and the author's messages don't say which one: before the user is told
+    /// so, Apple Speech has a go at it, as when it is the engine.
+    private func writeUnnamed(_ job: Job, _ samples: [Float], ticket: LuminaSpeechRecognizer.Ticket) {
+        let interfaceLanguage = LuminaVoiceTranscription.interfaceLanguage(context: job.context)
+        // One lookup for both: the permission may answer while it is being started, and another one that is set from there
+        // would be replaced by it.
+        job.lookup.set((combineLatest(LuminaAppleSpeech.isPermitted(asking: !job.isAutomatic), self.writtenLanguage(job, includingOthers: true))
+        |> deliverOnMainQueue).start(next: { [weak self, weak job] isPermitted, language in
+            guard let self, let job, !ticket.isCancelled else {
+                return
+            }
+            guard isPermitted else {
+                self.fail(job, .unknownLanguage)
+                return
+            }
+            self.writeWithAppleSpeech(job, samples, language: language ?? interfaceLanguage, mustKnowLanguage: false, ticket: ticket, completion: { text in
+                self.deliver(job, engine: .apple, text: text, words: [], language: nil)
+            }, failed: { failure in
+                self.fail(job, failure == .noSpeech ? .noSpeech : .unknownLanguage)
             })
         }))
     }

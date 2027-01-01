@@ -64,7 +64,7 @@ private extension CaptionWord {
 }
 
 /// `text`, which has no spaces, cut where a line may break if it is in one of these scripts. In Chinese and Japanese that
-/// is at every character, but punctuation stays with what it belongs to.
+/// is at every character, but punctuation and signs stay with what they belong to.
 private func captionsPieces(_ text: String) -> [String] {
     guard text.contains(where: { CaptionsCharacterKind($0) == .unspaced || CaptionsCharacterKind($0) == .dictionary }) else {
         return [text]
@@ -73,15 +73,19 @@ private func captionsPieces(_ text: String) -> [String] {
     var needsDictionary: [Bool] = []
     // Whether a line may break after the last character, as far as that is for it to say.
     var breaks = false
-    var isOpening = false
+    var previous: CaptionsCharacterKind?
+    var following = text.dropFirst().makeIterator()
     for character in text {
-        let kind = CaptionsCharacterKind(character)
+        let kind = CaptionsCharacterKind(character, before: following.next())
+        let isOpening = previous == .opening || previous == .sign || previous == .hyphen
         let startsPiece: Bool
         switch kind {
         case .unspaced, .opening:
             startsPiece = !isOpening
-        case .letter, .dictionary:
+        case .letter, .dictionary, .sign:
             startsPiece = !isOpening && breaks
+        case .hyphen:
+            startsPiece = !isOpening && breaks && previous != .unspaced
         case .mark, .closing:
             startsPiece = false
         }
@@ -98,10 +102,10 @@ private func captionsPieces(_ text: String) -> [String] {
         case .dictionary:
             breaks = false
             needsDictionary[pieces.count - 1] = true
-        case .opening, .mark:
+        case .opening, .mark, .sign, .hyphen:
             break
         }
-        isOpening = kind == .opening
+        previous = kind
     }
     return zip(pieces, needsDictionary).flatMap { $0.1 ? captionsDictionaryPieces($0.0) : [$0.0] }
 }
@@ -117,14 +121,24 @@ private enum CaptionsCharacterKind {
     case letter
     /// A bracket or a quote that belongs to what follows.
     case opening
+    /// The sign of a price, a name or a number that follows: "$20", "@小明", "+5". It may belong to what is before it too:
+    /// "NT$20".
+    case sign
+    /// The one of a number that is also written between two. So it doesn't begin a line right after a character: what is
+    /// "-5" there may be "9點-10點".
+    case hyphen
     /// Anything else: it belongs to what is before it.
     case mark
 
     private static let neverFirst: Set<Character> = Set("ーぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶ々〻ゝゞヽヾ")
 
-    init(_ character: Character) {
+    init(_ character: Character, before next: Character? = nil) {
         guard let scalar = character.unicodeScalars.first else {
             self = .mark
+            return
+        }
+        if let next, let sign = CaptionsCharacterKind.sign(character, of: next) {
+            self = sign
             return
         }
         let isLetter = scalar.properties.isAlphabetic || scalar.properties.numericType != nil
@@ -145,6 +159,25 @@ private enum CaptionsCharacterKind {
             } else {
                 self = .mark
             }
+        }
+    }
+
+    /// Nil: it isn't one, or not of what follows.
+    private static func sign(_ character: Character, of next: Character) -> CaptionsCharacterKind? {
+        guard let scalar = character.unicodeScalars.first, let nextScalar = next.unicodeScalars.first else {
+            return nil
+        }
+        let isDigit = nextScalar.properties.generalCategory == .decimalNumber
+        switch character {
+        case "@", "＠", "#", "＃":
+            return isDigit || nextScalar.properties.isAlphabetic ? .sign : nil
+        case "+", "＋", "±", "−":
+            return isDigit ? .sign : nil
+        case "-", "－":
+            return isDigit ? .hyphen : nil
+        default:
+            // Before a Chinese character it belongs to what is before it: "五十€".
+            return scalar.properties.generalCategory == .currencySymbol && (isDigit || CaptionsCharacterKind(next) == .letter) ? .sign : nil
         }
     }
 }

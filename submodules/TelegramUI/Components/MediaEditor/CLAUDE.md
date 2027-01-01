@@ -119,11 +119,14 @@ Design: `docs/superpowers/specs/2026-11-23-story-captions-design.md`.
   canvas (`canAddCaptions`).
 - **LuminaGram: scripts without spaces** (Chinese, Japanese, Thai, Lao, Khmer, Burmese). tinyasr gives a unit for each
   character, which joins the one before it, or a single unit for a whole utterance; as one caption word that was shrunk
-  to fit a line (3.5 pt on a phone). `captionsWords` (`CaptionsUnspacedText.swift`) cuts it where a line may break, and
+  to fit a line (3.5 pt on a phone). `captionsWords` (`CaptionsUnspacedText.swift`) cuts it where a line may break (the
+  sign of a price, a name or a number stays with what follows it: "$20", "@小明", "-5"), and
   `CaptionWord.joinsPrevious` says that a word has no space before it. Texts of caption words are joined by
   `captionsText` and `captionsWrap(joins:)`, never by `joined(separator: " ")`, which an upstream merge may bring back.
 - **Right-to-left lines** (by the line's first strong character, `captionsIsRightToLeft`) mirror the word offsets
   in `CaptionsLayout`, and the typewriter types them from the word's right edge with the cursor on the left.
+  LuminaGram: the pieces of a text without spaces that reads left to right ("你好") are mirrored as one word, so they keep
+  their order, and are typed from the left with the cursor on the right.
 - **Animations**: `words`, `typewriter`, `phrases`, `highlight` and `wordHighlight` (raw value 4, appended last). The
   last shows the whole phrase like `phrases`, with a rounded plate behind the word being spoken
   (`CaptionsFrameState.highlight`: the last word of the phrase whose start has passed, so the plate stays on it through
