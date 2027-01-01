@@ -40,7 +40,8 @@ public extension ChatInputDictationModels {
         // Where a pack writes one language several ways (Uzbek's scripts, Arabic's dialects): the variant picked in
         // Dictation's settings, else the model's default (the guide of 2026-11-24, §3.2).
         var configuration = MessageTranscriber.Configuration()
-        configuration.preferredCodes = ChatInputDictationModels.speechSettings.variants
+        // LuminaGram: Chinese in the app's own script by default (`luminaVariants`).
+        configuration.preferredCodes = ChatInputDictationModels.speechSettings.luminaVariants
         let transcriber = MessageTranscriber(store: ChatInputDictationModels.store, routing: {
             return routing
         }, prepare: { need, progress in

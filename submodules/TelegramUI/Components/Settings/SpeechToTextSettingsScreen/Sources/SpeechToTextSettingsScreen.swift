@@ -272,7 +272,8 @@ final class SpeechToTextSettingsScreenComponent: Component {
             let languageTitle = self.languageTitle(language, locale: locale)
             // The variant in use: the one picked, else the model's default (the guide of 2026-11-24, §3.2). No plain
             // entry: the default is one of the variants.
-            let current = SpeechModelVariants.current(of: language, in: record.languages, picked: self.settings.variants)
+            // LuminaGram: `luminaVariants`, as the dictation reads them.
+            let current = SpeechModelVariants.current(of: language, in: record.languages, picked: self.settings.luminaVariants)
             let packLanguages = self.packLanguages
             let strings = environment.strings
 
@@ -378,7 +379,8 @@ final class SpeechToTextSettingsScreenComponent: Component {
         /// A language row's name: with variants, the one in use ("Uzbek (Latin)"; the guide of 2026-11-24, §9).
         private func rowTitle(_ language: String, record: SpeechModelRecord, locale: Locale, strings: PresentationStrings) -> String {
             let title = self.languageTitle(language, locale: locale)
-            guard let current = SpeechModelVariants.current(of: language, in: record.languages, picked: self.settings.variants) else {
+            // LuminaGram: `luminaVariants`, as the dictation reads them.
+            guard let current = SpeechModelVariants.current(of: language, in: record.languages, picked: self.settings.luminaVariants) else {
                 return title
             }
             return SpeechModelVariants.title(of: current, languageTitle: title, locale: locale, mixed: { strings.SpeechToText_VariantMixed($0).string })

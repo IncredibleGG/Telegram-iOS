@@ -57,7 +57,8 @@ public final class ChatInputDictationSession {
     /// dialects): the variants picked in Speech to Text; any other gets the model's default (the guide of 2026-11-24,
     /// §3.2; `TinyASRLanguageCodes.code`). No keyboard counts.
     private var preferredPackCodes: [String: String] {
-        return ChatInputDictationModels.speechSettings.variants
+        // LuminaGram: Chinese in the app's own script by default (`luminaVariants`).
+        return ChatInputDictationModels.speechSettings.luminaVariants
     }
 
     private var coordinator: DictationCoordinator?
