@@ -2,7 +2,25 @@ import Foundation
 import CoreGraphics
 import CoreText
 
+// LuminaGram: making a font takes longer than anything that is done with it, most of all for Chinese, whose characters are
+// in another font, which is looked up again.
+private let captionsFonts: NSCache<NSString, CTFont> = {
+    let cache = NSCache<NSString, CTFont>()
+    cache.countLimit = 64
+    return cache
+}()
+
 public func captionsCTFont(face: CaptionsFace, fontSize: CGFloat) -> CTFont {
+    let key = "\(face) \(fontSize)" as NSString
+    if let font = captionsFonts.object(forKey: key) {
+        return font
+    }
+    let font = captionsMakeCTFont(face: face, fontSize: fontSize)
+    captionsFonts.setObject(font, forKey: key)
+    return font
+}
+
+private func captionsMakeCTFont(face: CaptionsFace, fontSize: CGFloat) -> CTFont {
     func systemFont(weight: CGFloat) -> CTFont {
         let base = CTFontCreateUIFontForLanguage(.system, fontSize, nil) ?? CTFontCreateWithName("Helvetica" as CFString, fontSize, nil)
         if weight == 0.0 {

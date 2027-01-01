@@ -40,23 +40,16 @@ private func storyCaptionsLog(_ text: @autoclosure () -> String) {
     #endif
 }
 
-/// tinyasr's words as caption words: a piece that joins the previous one (no space between) extends that word.
+/// tinyasr's words as caption words: a piece that joins the previous one (no space between) extends that word. LuminaGram:
+/// but in a script without spaces, where that would make one word of a whole utterance, see `captionsWords`. tinyasr
+/// doesn't say which ones join across two of its windows.
 func storyCaptionWords(_ words: [TinyASRWord]) -> [CaptionWord] {
-    var result: [CaptionWord] = []
-    for word in words {
-        if word.joinsPrevious, var last = result.last {
-            last.text += word.text
-            last.end = max(last.end, word.end)
-            result[result.count - 1] = last
-        } else {
-            let text = word.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty {
-                continue
-            }
-            result.append(CaptionWord(text: text, start: word.start, end: max(word.start, word.end)))
-        }
-    }
-    return result
+    var previous = ""
+    return captionsWords(words.map { word in
+        let joinsPrevious = word.joinsPrevious || LuminaTextSpacing.joins(word.text, after: previous)
+        previous = word.text
+        return CaptionWord(text: word.text, start: word.start, end: max(word.start, word.end), joinsPrevious: joinsPrevious)
+    })
 }
 
 /// Transcribes the story video's audio on the device with the transcriber voice and video messages use
@@ -244,7 +237,7 @@ private final class StoryCaptionsJob {
             case let .transcribed(language, _, words):
                 let windowStart = self.windowStart
                 let captionWords = storyCaptionWords(words).map { word in
-                    CaptionWord(text: word.text, start: word.start + windowStart, end: word.end + windowStart)
+                    CaptionWord(text: word.text, start: word.start + windowStart, end: word.end + windowStart, joinsPrevious: word.joinsPrevious)
                 }
                 #if DEBUG
                 let head = captionWords.prefix(3).map { "\($0.text)@\(String(format: "%.2f", $0.start))-\(String(format: "%.2f", $0.end))" }.joined(separator: " ")

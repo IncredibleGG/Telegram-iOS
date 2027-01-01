@@ -224,7 +224,7 @@ final class CaptionsEditScreen: ViewController {
 
         private func phraseText(_ index: Int) -> String {
             let phrase = self.layout.phrases[index]
-            return self.layout.words[phrase.words].map { $0.text }.joined(separator: " ")
+            return captionsText(self.layout.words[phrase.words])
         }
 
         /// The phrases the editor lists and moves between: those with a word inside the trim (the layout hides the

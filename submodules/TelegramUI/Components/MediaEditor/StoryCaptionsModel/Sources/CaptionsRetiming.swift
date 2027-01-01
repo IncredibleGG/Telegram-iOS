@@ -1,17 +1,17 @@
 import Foundation
 
-/// `texts` spread over `start ... end` contiguously, each a share proportional to its grapheme count (at least 1).
-private func captionsDividing(_ texts: [String], start: Double, end: Double) -> [CaptionWord] {
-    let weights = texts.map { Double(max(1, $0.count)) }
+/// `words` spread over `start ... end` contiguously, each a share proportional to its grapheme count (at least 1).
+private func captionsDividing(_ words: [CaptionWord], start: Double, end: Double) -> [CaptionWord] {
+    let weights = words.map { Double(max(1, $0.text.count)) }
     let total = weights.reduce(0.0, +)
     let span = max(0.0, end - start)
     var result: [CaptionWord] = []
     var cumulative = 0.0
     var wordStart = start
-    for (index, text) in texts.enumerated() {
+    for (index, word) in words.enumerated() {
         cumulative += weights[index]
-        let wordEnd = index == texts.count - 1 ? max(start, end) : start + span * cumulative / total
-        result.append(CaptionWord(text: text, start: wordStart, end: wordEnd))
+        let wordEnd = index == words.count - 1 ? max(start, end) : start + span * cumulative / total
+        result.append(CaptionWord(text: word.text, start: wordStart, end: wordEnd, joinsPrevious: word.joinsPrevious))
         wordStart = wordEnd
     }
     return result
@@ -26,6 +26,8 @@ private func captionsDividing(_ texts: [String], start: Double, end: Double) -> 
 /// - a run that replaces no old word (an insertion) shares the span of the matched word before it inside `range`, or,
 ///   at the start, of the one after it, divided the same way among that word and the inserted tokens;
 /// - old words matched by nothing and replaced by nothing are removed (empty `text` removes the range).
+/// LuminaGram: in a script without spaces the words are the pieces `captionsWords` has, with a space only where `text` has
+/// one.
 /// The result stays sorted by start, every `end >= start`, inside the range's original time span.
 public func captionsReplacingWords(_ words: [CaptionWord], in range: Range<Int>, with text: String) -> [CaptionWord] {
     let range = range.clamped(to: 0 ..< words.count)
@@ -33,7 +35,15 @@ public func captionsReplacingWords(_ words: [CaptionWord], in range: Range<Int>,
     if old.isEmpty {
         return words
     }
-    let tokens = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).map(String.init)
+    if text == captionsText(words[range]) {
+        // LuminaGram: a piece of it alone may be cut otherwise than it was in the whole.
+        return words
+    }
+    var tokens = captionsWords(text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).map { CaptionWord(text: String($0), start: 0.0, end: 0.0) })
+    if !tokens.isEmpty, let first = text.first, !first.isWhitespace {
+        // What is before the range is still before it.
+        tokens[0].joinsPrevious = old[0].joinsPrevious
+    }
 
     // Longest common subsequence, suffix table: table[i][j] = LCS of old[i...] and tokens[j...].
     let n = old.count, m = tokens.count
@@ -41,7 +51,7 @@ public func captionsReplacingWords(_ words: [CaptionWord], in range: Range<Int>,
     if m > 0 {
         for i in stride(from: n - 1, through: 0, by: -1) {
             for j in stride(from: m - 1, through: 0, by: -1) {
-                if old[i].text == tokens[j] {
+                if old[i].text == tokens[j].text {
                     table[i][j] = table[i + 1][j + 1] + 1
                 } else {
                     table[i][j] = max(table[i + 1][j], table[i][j + 1])
@@ -52,7 +62,7 @@ public func captionsReplacingWords(_ words: [CaptionWord], in range: Range<Int>,
     var matches: [(old: Int, token: Int)] = []
     var i = 0, j = 0
     while i < n && j < m {
-        if old[i].text == tokens[j] {
+        if old[i].text == tokens[j].text {
             matches.append((i, j))
             i += 1
             j += 1
@@ -89,12 +99,13 @@ public func captionsReplacingWords(_ words: [CaptionWord], in range: Range<Int>,
 
     emitReplacement(segments[0])
     for (k, match) in matches.enumerated() {
-        let word = old[match.old]
-        var texts: [String] = []
+        var word = old[match.old]
+        word.joinsPrevious = tokens[match.token].joinsPrevious
+        var texts: [CaptionWord] = []
         if k == 0 && segments[0].isInsertion {
             texts.append(contentsOf: tokens[segments[0].tokens])
         }
-        texts.append(word.text)
+        texts.append(word)
         if segments[k + 1].isInsertion {
             texts.append(contentsOf: tokens[segments[k + 1].tokens])
         }
