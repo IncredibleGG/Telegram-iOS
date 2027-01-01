@@ -992,12 +992,22 @@ public func chatListNodeEntriesForView(view: EngineChatList, state: ChatListNode
                 if let archiveStoryState = state.archiveStoryState {
                     mappedStoryState = archiveStoryState
                 }
+                // LuminaGram: chat-lock / private folder. The Archive row names the chats in it (or shows the last
+                // message of the only one), so hidden chats are left out of that text. The row and its count stay.
+                var archivedItems = groupReference.items
+                var archivedMessage = groupReference.topMessage
+                if let luminaHiddenPeerIds {
+                    archivedItems.removeAll(where: { luminaHiddenPeerIds.contains($0.peer.peerId.toInt64()) })
+                    if archivedItems.count != groupReference.items.count {
+                        archivedMessage = nil
+                    }
+                }
                 result.append(.GroupReferenceEntry(ChatListNodeEntry.GroupReferenceEntryData(
                     index: .chatList(EngineChatList.Item.Index.ChatList(pinningIndex: pinningIndex, messageIndex: messageIndex)),
                     presentationData: state.presentationData,
                     groupId: groupReference.id,
-                    peers: groupReference.items,
-                    message: groupReference.topMessage,
+                    peers: archivedItems,
+                    message: archivedMessage,
                     editing: state.editing,
                     unreadCount: groupReference.unreadCount,
                     revealed: state.hiddenItemShouldBeTemporaryRevealed,
