@@ -107,6 +107,22 @@ public enum LuminaChatLock {
         |> distinctUntilChanged
     }
 
+    // For what the app itself hands to iOS: Spotlight contacts and Siri suggestions. Those stay
+    // visible outside the app after the folder is hidden again, so every locked chat is left out
+    // of them for as long as a secret code exists, revealed or not. nil means "nothing to leave
+    // out". Leaving a chat out there strands nobody, so this one does not fail open: a code that
+    // cannot be read counts as existing - the phone is locked right now, or this runs in the
+    // share extension, which cannot see the app's Keychain items.
+    public static func peerIdsKeptFromSystem(settings: LuminaSettings, isMainApp: Bool) -> Set<Int64>? {
+        if settings.lockedChats.isEmpty {
+            return nil
+        }
+        if isMainApp, case .notFound = LuminaKeychain.getData(LuminaKeychainKey.chatLockCode) {
+            return nil
+        }
+        return Set(settings.lockedChats)
+    }
+
     // Re-arms the folder for a fresh process. Never called automatically - `revealedFlag`
     // simply starts false on every launch, which is the re-arm.
     public static func reveal() {
