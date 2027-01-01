@@ -86,18 +86,22 @@ public func luminaBookmarksController(context: AccountContext) -> ViewController
 
     let signal = combineLatest(queue: .mainQueue(),
         context.sharedContext.presentationData,
-        context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.luminaSettings])
+        context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.luminaSettings]),
+        LuminaChatLock.hiddenPeerIds(accountManager: context.sharedContext.accountManager)
     )
-    |> map { presentationData, sharedData -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, sharedData, hiddenPeerIds -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.luminaSettings]?.get(LuminaSettings.self) ?? .defaultSettings
 
+        // Bookmarks of locked chats are kept, but not listed until the secret code is typed.
         var entries: [LuminaBookmarksEntry] = []
-        if settings.bookmarks.isEmpty {
-            entries.append(.empty)
-        } else {
-            for (index, bookmark) in settings.bookmarks.enumerated().reversed() {
-                entries.append(.bookmark(index: index, bookmark: bookmark))
+        for (index, bookmark) in settings.bookmarks.enumerated().reversed() {
+            if let hiddenPeerIds, hiddenPeerIds.contains(bookmark.peerId) {
+                continue
             }
+            entries.append(.bookmark(index: index, bookmark: bookmark))
+        }
+        if entries.isEmpty {
+            entries.append(.empty)
         }
 
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(LuminaL10n.tr("Bookmarks")), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
