@@ -151,6 +151,17 @@ final class ChatInputDictationLiveModelTests: XCTestCase {
         XCTAssertFalse(chatInputDictationLiveHoldsText(heldWordCount: nil, text: "", isFinal: false))
     }
 
+    /// LuminaGram: a Chinese text stays too until the recognizer has as many characters, and one that only grows comes in
+    /// as dictated words do.
+    func testAChineseTextIsHeldByItsCharacters() {
+        let held = chatInputDictationWordCount("我们去了市场。")
+        XCTAssertEqual(held, 6)
+        XCTAssertTrue(chatInputDictationLiveHoldsText(heldWordCount: held, text: "我们去", isFinal: false))
+        XCTAssertFalse(chatInputDictationLiveHoldsText(heldWordCount: held, text: "我们去了市场", isFinal: false))
+        XCTAssertFalse(chatInputDictationLiveReleaseReplacesText(shownText: "我们去了市场", text: "我们去了市场，然后回家", replacesText: false))
+        XCTAssertTrue(chatInputDictationLiveReleaseReplacesText(shownText: "我们去了市场", text: "他们去了市场，然后回家", replacesText: false))
+    }
+
     /// A held text let go (the card's `heldText`, the field's `heldWordCount`) comes in as a whole (the crossfade, no
     /// word typed in again) when a replacement was held meanwhile (the stand-in's hand-over) or when it parts from the
     /// text shown before that text's last word (tinyasr's text over Apple's after Record more); otherwise as dictated
@@ -360,6 +371,24 @@ final class ChatInputDictationLiveModelTests: XCTestCase {
         let joined = chatInputDictationLiveJoinedTranscript(earlier: earlier, heard: unsure, heardFrom: 140.0)
         XCTAssertEqual(joined.finalized, "We went to the market and bought ")
         XCTAssertEqual(joined.volatile, "apples")
+    }
+
+    /// LuminaGram: Chinese goes on without a space, each character with its own time; a name keeps its capital.
+    func testChineseGoesOnWithoutASpace() {
+        let earlier = self.transcript([("我", 130.0, 130.2), ("们", 130.2, 130.4), ("去", 130.4, 130.6), ("了", 130.6, 130.8), ("市", 130.8, 131.0), ("场，", 131.0, 131.2), ("再", 139.0, 139.2), ("用", 139.2, 139.4)], text: "我们去了市场，再用")
+        var heard = self.transcript([("手", 140.2, 140.4), ("机", 140.4, 140.6), ("付", 140.8, 141.0), ("款。", 141.0, 141.2)], text: "手机付款。")
+        heard.finalized = "手机"
+        heard.volatile = "付款。"
+        let joined = chatInputDictationLiveJoinedTranscript(earlier: earlier, heard: heard, heardFrom: 140.0)
+        XCTAssertEqual(joined.finalized, "我们去了市场，再用手机")
+        XCTAssertEqual(joined.volatile, "付款。")
+        XCTAssertEqual(self.joinedWords(joined), ["我", "们", "去", "了", "市", "场，", "再", "用", "手", "机", "付", "款。"])
+        XCTAssertEqual(joined.segments.map(\.start).suffix(4), [140.2, 140.4, 140.8, 141.0])
+
+        let name = self.transcript([("Telegram", 140.2, 140.6), ("付", 140.8, 141.0), ("款。", 141.0, 141.2)], text: "Telegram付款。")
+        let withName = chatInputDictationLiveJoinedTranscript(earlier: earlier, heard: name, heardFrom: 140.0)
+        XCTAssertEqual(withName.text, "我们去了市场，再用Telegram付款。")
+        XCTAssertEqual(self.joinedWords(withName).suffix(3), ["Telegram", "付", "款。"])
     }
 
     /// After the end of a sentence the capital is the sentence's.

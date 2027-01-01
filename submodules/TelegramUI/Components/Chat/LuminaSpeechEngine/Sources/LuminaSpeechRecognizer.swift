@@ -107,7 +107,9 @@ public final class LuminaSpeechRecognizer {
                 let offset = Double(range.lowerBound) / Double(LuminaSpeechRecognizer.sampleRate)
                 while !ticket.isCancelled, let piece = file.next() {
                     for word in piece where !word.text.isEmpty {
-                        let joinsPrevious = word.joinsPrevious || (words.last.map { LuminaSpeechSpacing.joins(word.text, after: $0.text) } ?? false)
+                        // The library says nothing about a window's first word: a long Chinese message would get a space
+                        // every 30 seconds.
+                        let joinsPrevious = word.joinsPrevious || (words.last.map { LuminaTextSpacing.joins(word.text, after: $0.text) } ?? false)
                         words.append(TinyASRWord(text: word.text, start: word.start + offset, end: word.end + offset, joinsPrevious: joinsPrevious))
                     }
                     let done = (Double(range.lowerBound) + Double(min(max(file.progress, 0.0), 1.0)) * Double(range.count)) / Double(samples.count)

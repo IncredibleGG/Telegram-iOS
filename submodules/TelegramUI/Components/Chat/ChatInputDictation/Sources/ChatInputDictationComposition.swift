@@ -1,5 +1,6 @@
 import Foundation
 import AccountContext
+import ChatInputDictationEngine
 
 /// What a dictation puts in the composer, decided from values alone (no views, so it can be tested): its words go
 /// after the text that was there, a space between the two, and the field is only ever the dictation's to change while
@@ -12,7 +13,8 @@ public struct ChatInputDictationComposition {
 
     public init(initialState: ChatTextInputState) {
         self.initialState = initialState
-        if let last = initialState.content.plainText.unicodeScalars.last, !CharacterSet.whitespacesAndNewlines.contains(last) {
+        // LuminaGram: none after Chinese or Japanese, which are written without spaces.
+        if let last = initialState.content.plainText.unicodeScalars.last, !CharacterSet.whitespacesAndNewlines.contains(last), !LuminaTextSpacing.joins("", after: initialState.content.plainText) {
             self.prefix = " "
         } else {
             self.prefix = ""

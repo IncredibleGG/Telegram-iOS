@@ -1,5 +1,6 @@
 import Foundation
 import ChatInputDictation
+import ChatInputDictationEngine
 
 // What the live card (`ChatTextInputPanelDictationLive.swift`) decides from values alone, so that it can be tested.
 
@@ -221,11 +222,14 @@ func chatInputDictationLiveJoinedTranscript(earlier: ChatInputDictationSession.T
     }
     var tail = heardText.substring(from: firstHeard.range.location)
     // What went of the recognizer's text before its first word kept: a sentence it ended there ends after the earlier word.
-    if !chatInputDictationCarrySentenceEnd(dropped: heardText.substring(to: firstHeard.range.location), onto: &head) && !chatInputDictationEndsSentence(head) {
+    // LuminaGram: Chinese and Japanese go on without a space, and have no capitals: one there is a name's ("用Telegram").
+    let isUnspaced = LuminaTextSpacing.joins(tail, after: head)
+    if !chatInputDictationCarrySentenceEnd(dropped: heardText.substring(to: firstHeard.range.location), onto: &head) && !chatInputDictationEndsSentence(head) && !isUnspaced {
         tail = chatInputDictationContinuingSentence(tail)
     }
-    let text = head + " " + tail
-    let offset = (head as NSString).length + 1 - firstHeard.range.location
+    let space = isUnspaced ? "" : " "
+    let text = head + space + tail
+    let offset = (head as NSString).length + (space as NSString).length - firstHeard.range.location
     let segments = keptEarlier + keptHeard.map { Segment(range: NSRange(location: $0.range.location + offset, length: $0.range.length), start: $0.start, end: $0.end) }
     // What the recognizer is still unsure about is the end of its own part.
     let joined = text as NSString
@@ -414,14 +418,15 @@ func chatInputDictationLiveHoldsText(heldWordCount: Int?, text: String, isFinal:
 /// and come back (tinyasr's text over Apple's after Record more). One that only grows, or changes only its last word
 /// (still unsure), comes in as dictated words do; with nothing shown, a first burst types in.
 func chatInputDictationLiveReleaseReplacesText(shownText: String, text: String, replacesText: Bool) -> Bool {
-    let shownWords = shownText.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+    // LuminaGram: Chinese and Japanese by the character.
+    let shownWords = LuminaTextSpacing.words(in: shownText)
     guard !shownWords.isEmpty else {
         return false
     }
     if replacesText {
         return true
     }
-    let words = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+    let words = LuminaTextSpacing.words(in: text)
     return !words.starts(with: shownWords.dropLast())
 }
 
@@ -558,7 +563,8 @@ func chatInputDictationFailureText(_ failure: ChatInputDictationSession.Failure,
     }
 }
 
-/// How many words `text` has: runs between whitespace.
+/// How many words `text` has: runs between whitespace (LuminaGram: Chinese and Japanese by the character, or a text shown
+/// over a resumed recording would give way to the recognizer's first characters).
 func chatInputDictationWordCount(_ text: String) -> Int {
-    return text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).count
+    return LuminaTextSpacing.words(in: text).count
 }

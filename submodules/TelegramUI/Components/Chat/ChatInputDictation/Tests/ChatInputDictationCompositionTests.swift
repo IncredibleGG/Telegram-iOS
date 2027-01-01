@@ -18,6 +18,17 @@ final class ChatInputDictationCompositionTests: XCTestCase {
         XCTAssertEqual(self.composition("Hi\n").prefix, "")
     }
 
+    /// LuminaGram
+    func testNoSpaceAfterChinese() {
+        XCTAssertEqual(self.composition("你好，").prefix, "")
+        XCTAssertEqual(self.composition("안녕").prefix, " ")
+        let composition = self.composition("你好，")
+        let written = composition.written(self.transcript("我们走", "吧"))
+        XCTAssertEqual(written.state.content.plainText, "你好，我们走吧")
+        XCTAssertEqual(written.state.selectionRange, 7 ..< 7)
+        XCTAssertEqual(composition.transcriptLocation, 3)
+    }
+
     func testWordsGoAfterExistingTextWithCaretAfterThem() {
         let composition = self.composition("Hi")
         let written = composition.written(self.transcript("  how are", " you"))
