@@ -826,10 +826,13 @@ final class ChatListSearchMediaNode: ASDisplayNode, ASScrollViewDelegate {
         }
         self.scrollNode.view.isScrollEnabled = !isScrollingLockedAtTop
 
-        // LuminaGram: chat-lock / private folder, see luminaFillsScreen.
+        // LuminaGram: chat-lock / private folder, see luminaFillsScreen. A moment later, because the first photos are
+        // shown while the search is only just beginning to listen for requests, and one that comes then can get lost.
         if self.luminaFillsScreen && itemsLayout.contentHeight <= size.height && self.mediaItems.count != self.luminaLoadMoreItemCount {
             self.luminaLoadMoreItemCount = self.mediaItems.count
-            self.loadMore?()
+            Queue.mainQueue().after(0.1, { [weak self] in
+                self?.loadMore?()
+            })
         }
     }
     
