@@ -188,6 +188,72 @@ final class CaptionsUnspacedTextTests: XCTestCase {
         }
     }
 
+    /// In a line of Hebrew or Arabic, which runs from right to left, Chinese still reads from left to right.
+    func testChineseInARightToLeftLine() {
+        // A second for each word, 10 for each character, from the left edge.
+        func layout(_ text: String, _ animation: CaptionsAnimation, measurer: CaptionsTextMeasurer = FakeMeasurer()) -> CaptionsLayout {
+            let words = captionsWords(text.split(separator: " ").enumerated().map { CaptionWord(text: String($0.element), start: Double($0.offset), end: Double($0.offset + 1)) })
+            var style = self.style(animation)
+            style.fontSize = 20.0
+            style.alignment = .left
+            return CaptionsLayout(words: words, style: style, width: 400.0, measurer: measurer)
+        }
+        let lines: [(text: String, runs: [String], minX: [CGFloat])] = [
+            ("שלום 你好", ["שלום", "你好"], [30.0, 0.0]),
+            ("שלום 你好，世界 עולם", ["שלום", "你好，世界", "עולם"], [110.0, 50.0, 0.0]),
+            ("שלום你好עולם", ["שלום", "你好", "עולם"], [60.0, 40.0, 0.0]),
+            ("مرحبا iPhone很好", ["مرحبا", "iPhone很好"], [90.0, 0.0]),
+            // Words with a space between them go from right to left, whatever they are.
+            ("שלום 你好 世界", ["שלום", "你好", "世界"], [60.0, 30.0, 0.0])
+        ]
+        for line in lines {
+            for animation in [CaptionsAnimation.phrases, .highlight] {
+                let runs = layout(line.text, animation).state(at: 0.5, trimRange: nil).runs
+                XCTAssertEqual(runs.map { $0.text }, line.runs, line.text)
+                XCTAssertEqual(runs.map { $0.frame.minX }, line.minX, line.text)
+                XCTAssertEqual(runs.map { $0.frame.width }, line.runs.map { CGFloat($0.count) * 10.0 }, line.text)
+            }
+        }
+
+        // One by one: 2.5 times as large, and the second is on the right of the first.
+        let appearing = layout("שלום 你好", .words).state(at: 1.55, trimRange: nil).runs
+        XCTAssertEqual(appearing.map { $0.text }, ["שלום", "你", "好"])
+        XCTAssertEqual(appearing.map { $0.frame.minX }, [75.0, 0.0, 25.0])
+
+        // The plate goes from character to character, and leaves the comma out.
+        let plates = layout("שלום 你好，世界", .wordHighlight)
+        for (time, x) in [(0.5, 80.0), (1.19, 5.0), (1.5, 15.0), (1.79, 35.0), (1.99, 45.0)] as [(Double, CGFloat)] {
+            XCTAssertEqual(plates.state(at: time, trimRange: nil).highlight?.rect.midX ?? .nan, x, accuracy: 1e-9, "\(time)")
+        }
+
+        // The cursor is where the next character comes: on the left of a Hebrew one, on the right of a Chinese one.
+        let typed = layout("שלום iPhone很好", .typewriter)
+        for (time, runs, cursor) in [(0.5, ["של"], 99.0), (1.4, ["שלום", "iPh"], 30.0), (1.9, ["שלום", "iPhone很"], 70.0), (2.1, ["שלום", "iPhone很好"], 80.0)] as [(Double, [String], CGFloat)] {
+            let state = typed.state(at: time, trimRange: nil)
+            XCTAssertEqual(state.runs.map { $0.text }, runs)
+            XCTAssertEqual(state.runs.last?.frame.minX, runs.count == 1 ? 110.0 : 0.0, "\(time)")
+            XCTAssertEqual(state.cursor?.minX ?? .nan, cursor, accuracy: 1e-9, "\(time)")
+        }
+
+        // With a real font they are as far apart as in a line of their own, though a comma is narrower at a line's end.
+        let measurer = CoreTextCaptionsMeasurer()
+        let real = ["", "שלום "].map { layout($0 + "好，拍「你好」，真的", .highlight, measurer: measurer) }
+        let positions = real.map { line in
+            return line.words.filter { $0.text != "שלום" }.map { word in
+                // The others are outside the trim.
+                return line.state(at: word.start, trimRange: word.start + 1e-6 ..< word.end - 1e-6).runs[0].frame.minX
+            }
+        }
+        XCTAssertEqual(positions.map { $0.count }, [6, 6])
+        for (alone, x) in zip(positions[0], positions[1]) {
+            XCTAssertEqual(x - positions[1][0], alone - positions[0][0], accuracy: 0.01)
+        }
+        // And a space apart from the Hebrew word.
+        let runs = real[1].state(at: 0.5, trimRange: nil).runs
+        let widths = ["שלום ", "שלום"].map { measurer.width(of: $0, face: .system(bold: true), fontSize: 20.0) }
+        XCTAssertEqual(runs[0].frame.minX - runs[1].frame.maxX, widths[0] - widths[1], accuracy: 0.01)
+    }
+
     func testThePlateIsOnTheSpokenCharacter() {
         let layout = CaptionsLayout(words: captionsWords(self.chinese), style: self.style(.wordHighlight), width: 864.0, measurer: FakeMeasurer())
         // "我刚刚到家了，你吃饭了吗？": 30 a character; "家" is the fifth, and the mark of "了，" isn't covered.

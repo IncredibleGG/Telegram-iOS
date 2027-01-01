@@ -268,11 +268,10 @@ public final class CaptionsLayout {
 
         // Per phrase: lines of (word index, x offset, width) at their own font size, relative to the line origin.
         struct LineLayout {
-            var items: [(word: Int, x: CGFloat, width: CGFloat, coreX: CGFloat, coreWidth: CGFloat)]
+            var items: [(word: Int, x: CGFloat, width: CGFloat, coreX: CGFloat, coreWidth: CGFloat, isRightToLeft: Bool)]
             var fontSize: CGFloat
             var width: CGFloat
             var height: CGFloat
-            var isRightToLeft: Bool
         }
         var phraseLines: [[LineLayout]] = []
         for phrase in phrases {
@@ -296,7 +295,7 @@ public final class CaptionsLayout {
                 let lineWidth = measurer.width(of: joined, face: face, fontSize: size)
                 // A right-to-left line (by its first strong character) runs from the right edge: the offsets mirror.
                 let isRightToLeft = captionsIsRightToLeft(joined)
-                var items: [(word: Int, x: CGFloat, width: CGFloat, coreX: CGFloat, coreWidth: CGFloat)] = []
+                var items: [(word: Int, x: CGFloat, width: CGFloat, coreX: CGFloat, coreWidth: CGFloat, isRightToLeft: Bool)] = []
                 var prefix = ""
                 for wordIndex in lineWords {
                     if !prefix.isEmpty && !joins[wordIndex] {
@@ -323,15 +322,37 @@ public final class CaptionsLayout {
                         coreWidth = measurer.width(of: core.core, face: face, fontSize: size)
                         coreX = isRightToLeft ? wordX + w - leadingWidth - coreWidth : wordX + leadingWidth
                     }
-                    items.append((wordIndex, wordX, w, coreX, coreWidth))
+                    items.append((wordIndex, wordX, w, coreX, coreWidth, isRightToLeft))
                     prefix += displayTexts[wordIndex]
+                }
+                // LuminaGram: the pieces of a text without spaces that reads left to right, "你好", stay in order, like the
+                // letters of a word. That word is where it would be in one piece, and they are where they are in it.
+                var start = 0
+                while isRightToLeft && start < items.count {
+                    var end = start
+                    while end + 1 < items.count, joins[items[end + 1].word], !captionsIsRightToLeft(displayTexts[items[end].word]), !captionsIsRightToLeft(displayTexts[items[end + 1].word]) {
+                        end += 1
+                    }
+                    if end > start {
+                        let text = items[start ... end].map { displayTexts[$0.word] }.joined()
+                        let textX = items[start].x + items[start].width - measurer.width(of: text, face: face, fontSize: size)
+                        var prefix = ""
+                        for index in start ... end {
+                            let item = items[index]
+                            prefix += displayTexts[item.word]
+                            items[index].x = textX + measurer.width(of: prefix, face: face, fontSize: size) - item.width
+                            // The leading part was on the right.
+                            items[index].coreX = items[index].x + (item.x + item.width) - (item.coreX + item.coreWidth)
+                            items[index].isRightToLeft = false
+                        }
+                    }
+                    start = end + 1
                 }
                 lines.append(LineLayout(
                     items: items,
                     fontSize: size,
                     width: lineWidth,
-                    height: measurer.lineHeight(face: face, fontSize: size),
-                    isRightToLeft: isRightToLeft
+                    height: measurer.lineHeight(face: face, fontSize: size)
                 ))
             }
             phraseLines.append(lines)
@@ -399,7 +420,7 @@ public final class CaptionsLayout {
                             frame: CGRect(x: originX + item.x, y: y, width: item.width, height: line.height),
                             coreFrame: CGRect(x: originX + item.coreX, y: y, width: item.coreWidth, height: line.height),
                             fontSize: line.fontSize,
-                            isRightToLeft: line.isRightToLeft
+                            isRightToLeft: item.isRightToLeft
                         ))
                     }
                     y += line.height
@@ -454,8 +475,8 @@ public final class CaptionsLayout {
 
     private func build(group: Group, time: Double, trimRange: Range<Double>?, primary: Int?, scale: CGFloat, placeholder: Bool) -> CaptionsFrameState {
         var runs: [CaptionsFrameState.Run] = []
-        // LuminaGram: of the last run.
-        var line: Int?
+        // LuminaGram: that of the last run.
+        var previous: Placement?
         var lineExtents: [Int: (minX: CGFloat, maxX: CGFloat, alpha: CGFloat)] = [:]
         var cursor: CGRect?
         var highlight: CaptionsFrameState.Highlight?
@@ -528,13 +549,13 @@ public final class CaptionsLayout {
             } else {
                 lineExtents[placement.line] = (frame.minX, frame.maxX, alpha * scale)
             }
-            if word.joinsPrevious, !placement.isRightToLeft, let last = runs.last, line == placement.line, last.alpha == alpha * scale {
+            if word.joinsPrevious, !placement.isRightToLeft, let last = runs.last, let previous, previous.line == placement.line, !previous.isRightToLeft, last.alpha == alpha * scale {
                 // LuminaGram: characters that look alike are drawn at once.
                 runs[runs.count - 1] = CaptionsFrameState.Run(text: last.text + text, frame: last.frame.union(frame), face: last.face, fontSize: last.fontSize, alpha: last.alpha)
             } else {
                 runs.append(CaptionsFrameState.Run(text: text, frame: frame, face: self.face, fontSize: placement.fontSize, alpha: alpha * scale))
             }
-            line = placement.line
+            previous = placement
         }
 
         if let plateTarget {
