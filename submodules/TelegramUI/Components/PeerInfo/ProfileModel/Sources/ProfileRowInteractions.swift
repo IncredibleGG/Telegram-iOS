@@ -192,6 +192,11 @@ public func profileRowInteraction(_ row: ProfileInfoRow, context: ProfileRowCont
             ])))
         }
         return ProfileRowInteraction(tap: hasMap ? .perform(.openLocation) : .none, menu: menu)
+    case let .lumina(row):
+        guard let action = row.action else {
+            return ProfileRowInteraction(tap: .none, menu: [])
+        }
+        return ProfileRowInteraction(tap: .perform(.lumina(action)), menu: [])
     }
 }
 

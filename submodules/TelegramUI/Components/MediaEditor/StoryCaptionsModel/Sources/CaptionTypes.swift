@@ -5,11 +5,24 @@ public struct CaptionWord: Codable, Equatable {
     public var text: String
     public var start: Double
     public var end: Double
+    // LuminaGram: nil rather than false, so the words of all other captions are stored as they always were.
+    private var joins: Bool?
 
-    public init(text: String, start: Double, end: Double) {
+    /// LuminaGram: whether it is written without a space after the word before it, as in Chinese.
+    public var joinsPrevious: Bool {
+        get {
+            return self.joins ?? false
+        }
+        set {
+            self.joins = newValue ? true : nil
+        }
+    }
+
+    public init(text: String, start: Double, end: Double, joinsPrevious: Bool = false) {
         self.text = text
         self.start = start
         self.end = end
+        self.joins = joinsPrevious ? true : nil
     }
 }
 

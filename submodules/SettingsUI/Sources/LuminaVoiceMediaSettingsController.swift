@@ -434,13 +434,13 @@ public func luminaVoiceMediaSettingsController(context: AccountContext) -> ViewC
     let signal = combineLatest(
         context.sharedContext.presentationData,
         context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.luminaSettings]),
-        luminaSpeechModels()
+        luminaSpeechModels() |> map { $0.downloaded + $0.sharedWithDictation } |> distinctUntilChanged
     )
     |> deliverOnMainQueue
     |> map { presentationData, sharedData, models -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.luminaSettings]?.get(LuminaSettings.self) ?? .defaultSettings
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(LuminaL10n.tr("Voice & Media")), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: luminaVoiceMediaSettingsControllerEntries(settings: settings, models: models.downloaded + models.sharedWithDictation), style: .blocks, animateChanges: true)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: luminaVoiceMediaSettingsControllerEntries(settings: settings, models: models), style: .blocks, animateChanges: true)
         return (controllerState, (listState, arguments))
     }
 

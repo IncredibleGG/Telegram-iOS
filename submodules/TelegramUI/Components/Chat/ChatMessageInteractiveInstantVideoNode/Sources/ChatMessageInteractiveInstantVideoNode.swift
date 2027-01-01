@@ -168,7 +168,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
     private var transcribeDisposable: Disposable?
     /// LuminaGram: what our own voice-to-text is doing for this message (`LuminaTranscriptionJobs`).
     private var luminaTranscriptionJob: LuminaTranscriptionJobs.State?
-    private var luminaTranscriptionMessageId: EngineMessage.Id?
+    private var luminaTranscriptionKey: LuminaTranscriptionJobs.Key?
     private var luminaTranscriptionDisposable: Disposable?
     public var hasExpandedAudioTranscription: Bool {
         if case .expanded = audioTranscriptionState {
@@ -678,7 +678,7 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
             return (result, { [weak self] layoutData, animation in
                 if let strongSelf = self {
                     strongSelf.item = item
-                    strongSelf.observeLuminaTranscription(context: item.context, messageId: item.message.id)
+                    strongSelf.observeLuminaTranscription(context: item.context, message: EngineMessage(item.message))
                     strongSelf.videoFrame = displayVideoFrame
                     strongSelf.appliedForwardInfo = ChatMessageAppliedForwardInfo(messageId: item.message.id, source: forwardSource, authorSignature: forwardAuthorSignature)
                     strongSelf.viewOnceIconImage = viewOnceIconImage
@@ -1940,30 +1940,38 @@ public class ChatMessageInteractiveInstantVideoNode: ASDisplayNode {
 
     /// LuminaGram: the button turns while our own voice-to-text works on this message, whoever asked for it, and stops
     /// when that ends, whatever came of it.
-    private func observeLuminaTranscription(context: AccountContext, messageId: EngineMessage.Id) {
-        guard self.luminaTranscriptionMessageId != messageId else {
+    private func observeLuminaTranscription(context: AccountContext, message: EngineMessage) {
+        let key = LuminaTranscriptionJobs.Key(accountPeerId: context.account.peerId, message: message)
+        guard self.luminaTranscriptionKey != key else {
             return
         }
-        self.luminaTranscriptionMessageId = messageId
+        self.luminaTranscriptionKey = key
         self.luminaTranscriptionJob = nil
         self.luminaTranscriptionDisposable?.dispose()
-        self.luminaTranscriptionDisposable = (LuminaTranscriptionJobs.shared.state(accountPeerId: context.account.peerId, messageId: messageId)
+        self.luminaTranscriptionDisposable = (LuminaTranscriptionJobs.shared.state(key)
         |> deliverOnMainQueue).startStrict(next: { [weak self] job in
-            guard let self, self.luminaTranscriptionJob != job else {
+            guard let self else {
                 return
             }
+            var isChanged = self.luminaTranscriptionJob != job
             self.luminaTranscriptionJob = job
             switch job {
             case .working, .downloading:
                 if case .collapsed = self.audioTranscriptionState {
                     self.audioTranscriptionState = .inProgress
+                    isChanged = true
                 }
             case .delivered:
                 break
             case nil:
+                // With the first value too: what was turning may have been the message that this node showed before.
                 if case .inProgress = self.audioTranscriptionState {
                     self.audioTranscriptionState = .collapsed
+                    isChanged = true
                 }
+            }
+            guard isChanged else {
+                return
             }
             // Not at once: the first value comes inside a layout pass.
             Queue.mainQueue().justDispatch { [weak self] in

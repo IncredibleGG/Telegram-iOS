@@ -208,6 +208,77 @@ final class LuminaSpeechModelStoreTests: XCTestCase {
         XCTAssertEqual(FakeMirror.ranges(fake.model).count, 2)
     }
 
+    /// What one asked for, another sees, and can stop: both are told, and what is here of it stays.
+    func testTheDownloadsOfOthers() {
+        let fake = FakeModel("model.tzf", seed: 15)
+        FakeMirror.serve(fake.zipped, for: fake.model, answers: [FakeMirror.Answer(stallsHalfway: true)])
+        let store = self.store()
+        XCTAssertEqual(store.downloads, [:])
+
+        let halfway = self.expectation(description: "halfway")
+        halfway.expectedFulfillmentCount = 2
+        halfway.assertForOverFulfill = false
+        let stopped = self.expectation(description: "stopped")
+        stopped.expectedFulfillmentCount = 2
+        let isHalfway = self.expectation(forNotification: LuminaSpeechModelStore.downloadsDidChange, object: nil) { _ in
+            return (store.downloads[fake.model] ?? 0.0) >= 0.49
+        }
+        let requests = (0 ..< 2).map { _ in
+            return store.ensure([fake.model], progress: { value in
+                if value >= 0.49 {
+                    halfway.fulfill()
+                }
+            }, completion: { result in
+                self.assertFailure(result, .stopped)
+                stopped.fulfill()
+            })
+        }
+        self.wait(for: [halfway, isHalfway], timeout: 10.0)
+        XCTAssertEqual(store.downloads.keys.map(\.file), [fake.model.file])
+
+        let isGone = self.expectation(forNotification: LuminaSpeechModelStore.downloadsDidChange, object: nil) { _ in
+            return store.downloads.isEmpty
+        }
+        store.stop([fake.model])
+        self.wait(for: [stopped, isGone], timeout: 10.0)
+        withExtendedLifetime(requests) {
+        }
+        // Nothing to stop: nothing happens.
+        store.stop([fake.model])
+
+        let (result, progress) = self.get([fake.model], from: store)
+        self.assertSuccess(result)
+        XCTAssertGreaterThan(progress.first ?? 0.0, 0.3)
+        XCTAssertEqual(store.downloads, [:])
+        XCTAssertEqual(store.contents(of: fake.model), fake.raw)
+        XCTAssertEqual(FakeMirror.ranges(fake.model).count, 2)
+    }
+
+    /// Nobody waits any more, and what fails: neither is under way.
+    func testWhatIsNotUnderWay() {
+        let fake = FakeModel("model.tzf", seed: 16)
+        FakeMirror.serve(fake.zipped, for: fake.model, answers: [FakeMirror.Answer(stallsHalfway: true)])
+        let missing = FakeModel("missing.tzf", seed: 17)
+        let store = self.store()
+        let halfway = self.expectation(description: "halfway")
+        let request = store.ensure([fake.model], progress: { value in
+            if value >= 0.49 {
+                halfway.fulfill()
+            }
+        }, completion: { _ in
+            XCTFail("cancelled")
+        })
+        self.wait(for: [halfway], timeout: 10.0)
+        let isGone = self.expectation(forNotification: LuminaSpeechModelStore.downloadsDidChange, object: nil) { _ in
+            return store.downloads.isEmpty
+        }
+        request.cancel()
+        self.wait(for: [isGone], timeout: 10.0)
+
+        self.assertFailure(self.get([missing.model], from: store).result, .server(404))
+        XCTAssertEqual(store.downloads, [:])
+    }
+
     /// One of two files fails: the other isn't downloaded for nobody.
     func testAFailureEndsTheRequest() {
         let good = FakeModel("good.tzf", seed: 10)

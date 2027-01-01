@@ -117,6 +117,11 @@ Design: `docs/superpowers/specs/2026-11-23-story-captions-design.md`.
   (`externalEntityRemoved`), when the drawing tool closes without it (inside the tool an undo can bring it back), and
   when the editor animates out or deinits; the tile stays hidden while any captions object, pending included, is on the
   canvas (`canAddCaptions`).
+- **LuminaGram: scripts without spaces** (Chinese, Japanese, Thai, Lao, Khmer, Burmese). tinyasr gives a unit for each
+  character, which joins the one before it, or a single unit for a whole utterance; as one caption word that was shrunk
+  to fit a line (3.5 pt on a phone). `captionsWords` (`CaptionsUnspacedText.swift`) cuts it where a line may break, and
+  `CaptionWord.joinsPrevious` says that a word has no space before it. Texts of caption words are joined by
+  `captionsText` and `captionsWrap(joins:)`, never by `joined(separator: " ")`, which an upstream merge may bring back.
 - **Right-to-left lines** (by the line's first strong character, `captionsIsRightToLeft`) mirror the word offsets
   in `CaptionsLayout`, and the typewriter types them from the word's right edge with the cursor on the left.
 - **Animations**: `words`, `typewriter`, `phrases`, `highlight` and `wordHighlight` (raw value 4, appended last). The

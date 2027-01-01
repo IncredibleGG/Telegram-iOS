@@ -6,6 +6,7 @@ import ComponentFlow
 import ViewControllerComponent
 import TelegramCore
 import TelegramPresentationData
+import TelegramUIPreferences
 import AccountContext
 import PhoneNumberFormat
 import PeerInfoData
@@ -171,7 +172,8 @@ final class SettingsScreenComponent: Component {
             }
             var parts: [String] = []
             if let phone = user.phone, !phone.isEmpty {
-                parts.append(formatPhoneNumber(context: context, number: phone))
+                // LuminaGram: the account's own number, hidden by our switch.
+                parts.append(LuminaSettingsCache.settings.hideOwnPhone ? LuminaHidePhone.maskedText : formatPhoneNumber(context: context, number: phone))
             }
             if let username = user.addressName, !username.isEmpty {
                 parts.append("@\(username)")

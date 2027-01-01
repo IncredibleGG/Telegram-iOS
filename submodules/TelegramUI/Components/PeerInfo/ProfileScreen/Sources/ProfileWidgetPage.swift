@@ -64,6 +64,8 @@ final class ProfileWidgetPage: UIView {
     private let island = GlassBackgroundView()
     private let titleLabel = UILabel()
     private let statusLabel = UILabel()
+    /// LuminaGram: a warning about the bot, which the normal page has as a card over its rows: that card, under the island.
+    private var luminaWarning: (text: String, card: ProfileLeadingCardView)?
     /// The header's labels are on loan to the chat's expansion: the layout leaves them where the renderer put them.
     private var isLentToExpansion = false
     private let buttonBacking = UIVisualEffectView(effect: UIBlurEffect(style: .regular))
@@ -272,6 +274,21 @@ final class ProfileWidgetPage: UIView {
         self.relayout()
     }
 
+    func update(luminaWarning text: String?) {
+        guard text != self.luminaWarning?.text else {
+            return
+        }
+        if let text {
+            let card = self.luminaWarning?.card ?? ProfileLeadingCardView()
+            self.luminaWarning = (text, card)
+            self.insertSubview(card, belowSubview: self.islandContainer)
+        } else {
+            self.luminaWarning?.card.removeFromSuperview()
+            self.luminaWarning = nil
+        }
+        self.relayout()
+    }
+
     func update(phase: Phase) {
         guard phase != self.phase else {
             return
@@ -419,9 +436,24 @@ final class ProfileWidgetPage: UIView {
             self.statusLabel.frame = CGRect(x: floor((islandSize.width - statusSize.width) * 0.5), y: top + titleSize.height, width: statusSize.width, height: statusSize.height)
         }
 
+        var contentTop = headerBottom
+        if let (text, card) = self.luminaWarning {
+            // As wide as the normal page's cards.
+            let band = profileContentBandInsets(width: size.width, safeInsetLeft: device.left, safeInsetRight: device.right)
+            let inset = ProfileHeaderMetrics.cardHorizontalInset
+            let width = max(0.0, size.width - band.left - band.right - inset * 2.0)
+            let list = self.presentationData.theme.list
+            let height = card.measure(content: .unofficialWarning(text: text), width: width, colors: ProfileLeadingCardView.Colors(text: list.itemPrimaryTextColor, destructive: list.itemDestructiveColor, label: list.itemSecondaryTextColor, highlight: list.itemHighlightedBackgroundColor), transition: .immediate)
+            card.frame = CGRect(x: band.left + inset, y: headerBottom + 4.0, width: width, height: height)
+            // Solid, whatever the widget draws under it, and apart from a page of the same colour.
+            let background = list.itemBlocksBackgroundColor.mixedWith(list.itemDestructiveColor, alpha: 0.1)
+            card.update(size: card.bounds.size, background: { _ in background }, transition: .immediate)
+            contentTop = card.frame.maxY + 8.0
+        }
+
         self.backgroundView.frame = CGRect(origin: .zero, size: size)
         self.instance.safeArea = device
-        self.instance.contentSafeArea = MessageWidgetContentSafeArea(top: headerBottom - device.top, bottom: buttonArea)
+        self.instance.contentSafeArea = MessageWidgetContentSafeArea(top: contentTop - device.top, bottom: buttonArea)
         self.instance.viewportHeight = size.height
         let widgetSize: CGSize
         if self.didLayOutFirstFrame {
@@ -477,7 +509,7 @@ final class ProfileWidgetPage: UIView {
             appearingViews: [self.button.view],
             // The island's glass with the page's background: while the background is clear the card's glass is the pill.
             backgroundViews: [self.backgroundView, self.topEdgeView, self.islandContainer],
-            listViews: [self.scrollView, self.buttonBacking],
+            listViews: [self.scrollView, self.buttonBacking] + (self.luminaWarning.map { [$0.card] } ?? []),
             patternViews: [],
             glassTint: nil,
             screenCornerRadii: screenCornerRadii,

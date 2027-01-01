@@ -170,6 +170,16 @@ final class ProfileMenuPresenter {
                             }
                             self.router.perform(action, source: .none)
                         })))
+                    case let .value(textLayout):
+                        var itemAction: ((ContextControllerProtocol?, @escaping (ContextMenuActionResult) -> Void) -> Void)?
+                        if let action = item.action {
+                            itemAction = { [weak self] c, _ in
+                                c?.dismiss(completion: { [weak self] in
+                                    self?.router.perform(action, source: .none)
+                                })
+                            }
+                        }
+                        result.append(.action(ContextMenuActionItem(text: appearance.text, textLayout: textLayout, icon: appearance.icon, action: itemAction)))
                     case .action:
                         if !item.isEnabled {
                             // Today's disabled item (Zoom at its limit): disabled text, no action, the icon at 0.4.

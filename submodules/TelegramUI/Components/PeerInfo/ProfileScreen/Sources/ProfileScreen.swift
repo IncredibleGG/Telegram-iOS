@@ -109,6 +109,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
     private let firstStoryState: PeerExpiringStoryListContext.State?
     private var dataDisposable: Disposable?
     private var settingsDisposable: Disposable?
+    private var luminaSettingsDisposable: Disposable?
     /// Opened from a reaction: the reaction's message, for `canDeleteReaction`.
     private var reactionDisposable: Disposable?
     private var reactionMessage: EngineMessage?
@@ -240,6 +241,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         actionRouter.register(ProfileTopicHandler(environment: actionEnvironment))
         actionRouter.register(ProfileChannelHandler(environment: actionEnvironment))
         actionRouter.register(ProfileMyProfileHandler(environment: actionEnvironment))
+        actionRouter.register(ProfileLuminaHandler(environment: actionEnvironment))
         let editHandler = ProfileEditHandler()
         actionRouter.register(editHandler)
         self.editHandler = editHandler
@@ -523,6 +525,13 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
                 self.updatePageComponent()
             }
         })
+
+        // LuminaGram: the private note is edited from here, and our rows have their switches.
+        self.luminaSettingsDisposable = (LuminaSettingsCache.changes()
+        |> deliverOnMainQueue).startStrict(next: { [weak self] _ in
+            self?.relayoutPage()
+            self?.updateWidgetPage()
+        })
     }
 
     /// Opened from a reaction: the reaction rows replace block, report and the key; Delete Reaction shows when the account
@@ -786,6 +795,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         self.personalChannelsDisposable?.dispose()
         self.dataDisposable?.dispose()
         self.settingsDisposable?.dispose()
+        self.luminaSettingsDisposable?.dispose()
         self.reactionDisposable?.dispose()
         self.hiddenMediaDisposable?.dispose()
         self.refreshMessageTagStatsDisposable?.dispose()
@@ -1143,10 +1153,13 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
         }
         let title = EnginePeer.user(user).compactDisplayTitle
         let status = data.status?.text ?? ""
+        // LuminaGram: the page hides the card of this warning.
+        let warning = ProfileLuminaFacts(data: data, isMyProfile: false, presentationData: self.presentationData).hasLookalikeName ? ProfileLuminaFacts.lookalikeNameWarning : nil
         let host = ProfileWidgetPageHost.current
         if let page = self.widgetPage, page.widget.payload == widget.payload, page.widget.canQuery == widget.canQuery, page.widget.backgroundQuery == widget.backgroundQuery, self.widgetPageHost == host {
             page.update(presentationData: self.presentationData)
             page.update(title: title, status: status)
+            page.update(luminaWarning: warning)
             page.update(phase: phase)
             page.update(state: MessageWidgetState(chatData: widget.chatData, publicData: widget.publicData), publicDataHash: widget.publicDataHash)
             return
@@ -1187,6 +1200,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             ProfileWidgetFailureMemory.shared.recordFailure(accountId: failureMemoryAccountId, botId: failureMemoryBotId, widget: failureMemoryWidget)
             return
         }
+        page.update(luminaWarning: warning)
         let botId = user.id
         let isDebug = self.debugWidgetHTML != nil
         page.onButton = { [weak self] phase in
@@ -1333,7 +1347,7 @@ public final class ProfileScreen: ViewControllerComponentContainer, PeerInfoScre
             gesture?.cancel()
             return
         }
-        let entries = profileWidgetPageMenu(buttons: snapshot.buttons, notification: snapshot.notification, moreMenu: snapshot.moreMenu, buttonOpensApp: page.phase == .openApp, canAddToGroup: snapshot.bot?.worksWithGroups ?? false)
+        let entries = profileWidgetPageMenu(buttons: snapshot.buttons, notification: snapshot.notification, moreMenu: snapshot.moreMenu, buttonOpensApp: page.phase == .openApp, canAddToGroup: snapshot.bot?.worksWithGroups ?? false, lumina: snapshot.lumina)
         let _ = self.menuPresenter.present(.single(entries), tip: nil, anchor: .barButton(sourceView), gesture: gesture, overlay: .controller, passthroughTouchEvent: nil, dismissed: {})
     }
 

@@ -4,6 +4,7 @@ import Display
 import TelegramPresentationData
 import ContextUI
 import AppBundle
+import TelegramUIPreferences
 import ProfileModel
 
 /// How a menu item looks: today's title, icon and text style for each kind (report I §2–§4).
@@ -16,6 +17,8 @@ struct ProfileMenuItemAppearance {
         case info
         /// Small multi-line markdown text that acts when tapped (a forum's topic exceptions, slice 5b).
         case smallAction
+        /// LuminaGram: a title with its value under it; without an action it only shows it.
+        case value(ContextMenuActionItemTextLayout)
     }
 
     var text: String
@@ -73,6 +76,20 @@ private func autoDeleteIcon(current: Int32?, strings: PresentationStrings) -> (P
 
 func profileMenuItemAppearance(_ item: ProfileMenuItem, strings: PresentationStrings, peerName: String) -> ProfileMenuItemAppearance {
     switch item.kind {
+    case let .lumina(row):
+        // LuminaGram's rows, which a bot's widget page has only in its menu.
+        switch row {
+        case .id:
+            return ProfileMenuItemAppearance(text: LuminaL10n.tr("Copy ID"), icon: contextIcon("Copy"), style: .value(.secondLineWithValue(row.value)))
+        case let .privateNote(note):
+            if note.isEmpty {
+                return ProfileMenuItemAppearance(text: row.value, icon: contextIcon("Edit"), actsAfterDismissal: true)
+            }
+            // Three lines of it, as its row shows.
+            return ProfileMenuItemAppearance(text: LuminaL10n.tr("Edit Private Note"), icon: contextIcon("Edit"), style: .value(.secondLineWithAttributedValue(NSAttributedString(string: note))))
+        case .hiddenPhone, .registration, .created:
+            return ProfileMenuItemAppearance(text: row.label(strings: strings), icon: contextIcon("Calendar"), style: .value(.secondLineWithValue(row.value)))
+        }
     case .back:
         return ProfileMenuItemAppearance(text: strings.Common_Back, icon: contextIcon("Back"), iconPosition: .left)
     case .muteFor:

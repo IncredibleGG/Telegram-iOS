@@ -11,6 +11,8 @@ public enum LuminaSpeechDownloadError: Error, Equatable {
     case disk(String)
     /// The file was deleted while it was on its way.
     case deleted
+    /// The user stopped the download somewhere else (`stop`).
+    case stopped
 }
 
 /// The models on this device, in a folder of our own, and their downloads from our mirror.
@@ -18,7 +20,8 @@ public enum LuminaSpeechDownloadError: Error, Equatable {
 /// - A model gets its final name only after its checksum was right, by a rename; until then it is a `.part` that the next
 ///   try continues, whether the connection broke, the app was closed or the user cancelled. Read back, it is checked
 ///   again (`contents`), so the libraries never see a wrong or half a file.
-/// - Anything may be waited for by several requests; it downloads once, and stops when nobody waits any more.
+/// - Anything may be waited for by several requests; it downloads once, and stops when nobody waits any more. What is on
+///   its way is the same for everybody (`downloads`), whoever asked for it.
 /// - Where the official client already has the same file, it is taken from there instead (a hard link: no download, no
 ///   second copy). Its folder is only read: its library deletes what its own list doesn't name, which is why ours has
 ///   to be another.
@@ -27,6 +30,8 @@ public enum LuminaSpeechDownloadError: Error, Equatable {
 public final class LuminaSpeechModelStore {
     /// Posted on the main queue when a model has arrived or gone.
     public static let didChange = Notification.Name("LuminaSpeechModelStoreDidChange")
+    /// Posted on the main queue when `downloads` is another.
+    public static let downloadsDidChange = Notification.Name("LuminaSpeechModelStoreDownloadsDidChange")
 
     /// Someone waiting for models.
     public final class Request {
@@ -125,10 +130,18 @@ public final class LuminaSpeechModelStore {
     private let session: URLSession
 
     // On the queue.
-    private var transfers: [LuminaSpeechModel: Transfer] = [:]
+    private var transfers: [LuminaSpeechModel: Transfer] = [:] {
+        didSet {
+            self.updateDownloads()
+        }
+    }
     private var waiters: [Waiter] = []
     /// Files of the official client that have the right name and size but another content.
     private var refusedOfficialFiles = Set<String>()
+
+    // Any thread.
+    private let downloadsLock = NSLock()
+    private var downloadPercents: [LuminaSpeechModel: Int] = [:]
 
     /// - Parameters:
     ///   - folder: ours alone: what the manifest doesn't name is removed from it.
@@ -197,6 +210,32 @@ public final class LuminaSpeechModelStore {
         return data
     }
 
+    /// The models that are on their way now, whoever asked for them, and how far each is: 0...1, in whole percents.
+    public var downloads: [LuminaSpeechModel: Double] {
+        self.downloadsLock.lock()
+        defer {
+            self.downloadsLock.unlock()
+        }
+        return self.downloadPercents.mapValues { Double($0) / 100.0 }
+    }
+
+    private func updateDownloads() {
+        let percents = self.transfers.mapValues { LuminaSpeechModelStore.percent($0.received, of: $0.model.gzSize) }
+        self.downloadsLock.lock()
+        let isChanged = self.downloadPercents != percents
+        self.downloadPercents = percents
+        self.downloadsLock.unlock()
+        if isChanged {
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: LuminaSpeechModelStore.downloadsDidChange, object: nil)
+            }
+        }
+    }
+
+    private static func percent(_ received: Int64, of total: Int64) -> Int {
+        return total > 0 ? Int(received * 100 / total) : 0
+    }
+
     // MARK: - Getting models
 
     /// Whether `models` are all here without downloading anything; those the official client has are taken over.
@@ -242,6 +281,18 @@ public final class LuminaSpeechModelStore {
             }
         }
         return request
+    }
+
+    /// Stops the downloads of `models`, whoever waits for them: they are told `.stopped`. What has arrived of them stays,
+    /// for the next try.
+    public func stop(_ models: [LuminaSpeechModel]) {
+        self.queue.async {
+            for model in models {
+                if let transfer = self.transfers[model] {
+                    self.fail(transfer, .stopped)
+                }
+            }
+        }
     }
 
     /// Removes the models and what is downloaded of them. Whoever waits for one is told `.deleted`.
@@ -374,7 +425,7 @@ public final class LuminaSpeechModelStore {
             total += model.gzSize
             received += waiter.missing.contains(model) ? (self.transfers[model]?.received ?? 0) : model.gzSize
         }
-        let percent = total > 0 ? Int(received * 100 / total) : 0
+        let percent = LuminaSpeechModelStore.percent(received, of: total)
         guard percent != waiter.percent else {
             return
         }
@@ -387,6 +438,7 @@ public final class LuminaSpeechModelStore {
     }
 
     private func report(_ model: LuminaSpeechModel) {
+        self.updateDownloads()
         for waiter in self.waiters where waiter.missing.contains(model) {
             self.report(to: waiter)
         }

@@ -27,10 +27,8 @@ import LuminaSpeechEngine
 final class LuminaTranscriber {
     static let shared = LuminaTranscriber()
 
-    private struct Key: Hashable {
-        let accountPeerId: EnginePeer.Id
-        let messageId: EngineMessage.Id
-    }
+    /// A message that is being sent is still the same one when it has arrived.
+    private typealias Key = LuminaTranscriptionJobs.Key
 
     /// The fractions are 0...1.
     private enum Stage: Equatable {
@@ -71,8 +69,8 @@ final class LuminaTranscriber {
         weak var controller: ViewController?
 
         var stage: Stage = .fetching
-        /// Where the message's file is.
-        var path: String?
+        /// The message's sound file, once it is here.
+        var audio: LuminaMessageAudio.File?
         /// Known once the message was listened to. Then it can wait for a download, and only the text is left to do.
         var language: String?
         var pack: LuminaSpeechPack?
@@ -123,7 +121,8 @@ final class LuminaTranscriber {
     /// The model the user is being asked about, and the question itself.
     private var question: LuminaSpeechModel?
     private weak var questionAlert: ViewController?
-    /// Those the user wants and that haven't arrived yet: not asked about again.
+    /// Those the user wants and that haven't arrived yet: not asked about again. So are those on their way from the
+    /// list in the settings.
     private var agreed = Set<LuminaSpeechModel>()
     /// Messages "Auto-transcribe" has had a go at.
     private var triedAutomatically = Set<Key>()
@@ -146,7 +145,7 @@ final class LuminaTranscriber {
 
     /// A tap on the message's button, or "Transcribe" in its menu.
     func transcribe(context: AccountContext, message: EngineMessage, file: TelegramMediaFile, controller: ViewController) {
-        let key = Key(accountPeerId: context.account.peerId, messageId: message.id)
+        let key = Key(accountPeerId: context.account.peerId, message: message)
         if let job = self.jobs[key] {
             // It is on its way: how far, and the way to stop it.
             let wasAutomatic = job.isAutomatic
@@ -154,7 +153,7 @@ final class LuminaTranscriber {
             job.controller = controller
             self.publish(job)
             self.showToast(job)
-            if wasAutomatic, job.stage == .fetching {
+            if wasAutomatic, job.audio == nil {
                 // It only waited for the message's file to come.
                 self.fetch(job)
             }
@@ -172,7 +171,7 @@ final class LuminaTranscriber {
     }
 
     func transcribeAutomatically(context: AccountContext, message: EngineMessage, file: TelegramMediaFile) {
-        let key = Key(accountPeerId: context.account.peerId, messageId: message.id)
+        let key = Key(accountPeerId: context.account.peerId, message: message)
         guard self.jobs[key] == nil, self.triedAutomatically.insert(key).inserted else {
             return
         }
@@ -192,12 +191,13 @@ final class LuminaTranscriber {
     }
 
     private func fetch(_ job: Job) {
-        job.fetch.set((LuminaMessageAudio.path(context: job.context, message: job.message, file: job.file, downloading: !job.isAutomatic)
-        |> deliverOnMainQueue).start(next: { [weak self, weak job] path in
+        job.fetch.set((LuminaVoiceTranscription.audio(context: job.context, message: job.message._asMessage(), file: job.file, downloading: !job.isAutomatic)
+        |> deliverOnMainQueue).start(next: { [weak self, weak job] audio in
             guard let self, let job, !job.isEnded else {
                 return
             }
-            job.path = path
+            job.audio = audio
+            self.setStage(job, .writing(nil))
             self.prepare(job)
         }, error: { [weak self, weak job] failure in
             guard let self, let job else {
@@ -251,7 +251,6 @@ final class LuminaTranscriber {
                 }
             })
         case .apple:
-            self.setStage(job, .writing(nil))
             job.lookup.set((LuminaAppleSpeech.isPermitted(asking: !job.isAutomatic)
             |> deliverOnMainQueue).start(next: { [weak self, weak job] isPermitted in
                 guard let self, let job, !job.isEnded else {
@@ -269,11 +268,22 @@ final class LuminaTranscriber {
     // MARK: - Its turn
 
     private func enqueue(_ job: Job) {
+        // Once, whatever brings it here.
+        guard !job.isEnded, self.running !== job, !self.queue.contains(where: { $0 === job }) else {
+            return
+        }
         self.queue.append(job)
         self.startNext()
+        self.updateActivity()
         if self.queue.contains(where: { $0 === job }) {
             self.setStage(job, .waiting)
         }
+    }
+
+    /// A story's captions are written with the same models: as they do for the official transcription of messages, they
+    /// wait until there is nothing to do here, and start over if there is.
+    private func updateActivity() {
+        ChatInputDictationModels.messageTranscriptionActivity.set(self.running != nil || !self.queue.isEmpty)
     }
 
     /// What the user asked for goes before what nobody did.
@@ -286,7 +296,7 @@ final class LuminaTranscriber {
         self.setStage(job, .writing(nil))
         let ticket = LuminaSpeechRecognizer.Ticket()
         job.ticket = ticket
-        job.work.set((LuminaMessageAudio.samples(of: job.file, path: job.path ?? "")
+        job.work.set(((job.audio.map { LuminaMessageAudio.samples(of: $0) } ?? .fail(.notDownloaded))
         |> timeout(LuminaTranscriber.stepTime + job.duration, queue: Queue.concurrentDefaultQueue(), alternate: .fail(.unreadable))
         |> deliverOnMainQueue).start(next: { [weak self, weak job] samples in
             guard let self, let job, !ticket.isCancelled else {
@@ -319,6 +329,7 @@ final class LuminaTranscriber {
             self.running = nil
             self.startNext()
         }
+        self.updateActivity()
     }
 
     /// A dictation comes first: both use every fast core. What is being written starts over when it ends.
@@ -329,8 +340,9 @@ final class LuminaTranscriber {
         self.isDictationActive = isActive
         if isActive {
             if let job = self.running {
-                self.stepAside(job)
+                // The first again when it ends; there is something to do here all the while.
                 self.queue.insert(job, at: 0)
+                self.stepAside(job)
                 self.setStage(job, .waiting)
             }
         } else {
@@ -410,7 +422,7 @@ final class LuminaTranscriber {
                 self.end(job)
             } else {
                 self.stepAside(job)
-                if self.agreed.contains(pack.model) {
+                if self.agreed.contains(pack.model) || LuminaSpeech.store.downloads[pack.model] != nil {
                     self.download(job, pack.model)
                 } else {
                     self.setStage(job, .asking)
@@ -593,6 +605,10 @@ final class LuminaTranscriber {
                 self.agreed.remove(model)
                 self.enqueue(job)
             case let .failure(error):
+                if error == .stopped || error == .deleted {
+                    // By the user, who may be asked again the next time.
+                    self.agreed.remove(model)
+                }
                 self.fail(job, .download(error))
             }
         })
@@ -636,7 +652,7 @@ final class LuminaTranscriber {
         job.download?.cancel()
         job.download = nil
         job.toast?.dismiss()
-        LuminaTranscriptionJobs.shared.set(isDelivered ? .delivered : nil, accountPeerId: job.key.accountPeerId, messageId: job.key.messageId)
+        LuminaTranscriptionJobs.shared.set(isDelivered ? .delivered : nil, for: job.key)
         self.stepAside(job)
     }
 
@@ -678,7 +694,7 @@ final class LuminaTranscriber {
         case .audio(.unreadable):
             text = LuminaL10n.tr("Couldn't read this voice message.")
             button = nil
-        case .download(.deleted):
+        case .download(.stopped), .download(.deleted):
             // By the user, in the settings.
             return
         case let .download(error):
@@ -738,7 +754,7 @@ final class LuminaTranscriber {
         } else {
             state = .working
         }
-        LuminaTranscriptionJobs.shared.set(state, accountPeerId: job.key.accountPeerId, messageId: job.key.messageId)
+        LuminaTranscriptionJobs.shared.set(state, for: job.key)
     }
 
     private static func downloadProgress(_ stage: Stage) -> Double? {

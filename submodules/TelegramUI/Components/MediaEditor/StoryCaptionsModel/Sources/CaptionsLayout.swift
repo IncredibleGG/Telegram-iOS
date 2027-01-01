@@ -247,11 +247,22 @@ public final class CaptionsLayout {
         self.face = face
 
         let displayTexts: [String] = sanitized.map { style.animation == .words ? $0.text.uppercased() : $0.text }
+        // LuminaGram: no space before these.
+        let joins: [Bool] = sanitized.map { $0.joinsPrevious }
         let baseSize = style.fontSize
 
+        // LuminaGram: of the phrase that is being tried, which grows until it doesn't fit.
+        var first = 0
+        var breaker = CaptionsLineBreaker(face: face, fontSize: baseSize, width: width, measurer: measurer)
         let phrases = captionsPhrases(words: sanitized, fits: { range in
-            let lines = captionsWrap(words: Array(displayTexts[range]), face: face, fontSize: baseSize, width: width, measurer: measurer)
-            return lines.count <= (style.animation == .wordHighlight ? captionsWordHighlightLineCap : captionsLineCap)
+            if range.lowerBound != first || range.count < breaker.count {
+                first = range.lowerBound
+                breaker = CaptionsLineBreaker(face: face, fontSize: baseSize, width: width, measurer: measurer)
+            }
+            for index in (first + breaker.count) ..< range.upperBound {
+                breaker.append(displayTexts[index], joinsPrevious: joins[index])
+            }
+            return breaker.lines.count <= (style.animation == .wordHighlight ? captionsWordHighlightLineCap : captionsLineCap)
         })
         self.phrases = phrases
 
@@ -266,11 +277,11 @@ public final class CaptionsLayout {
         var phraseLines: [[LineLayout]] = []
         for phrase in phrases {
             let indices = Array(phrase.words)
-            let wrapped = captionsWrap(words: indices.map { displayTexts[$0] }, face: face, fontSize: baseSize, width: width, measurer: measurer)
+            let wrapped = captionsWrap(words: indices.map { displayTexts[$0] }, joins: indices.map { joins[$0] }, face: face, fontSize: baseSize, width: width, measurer: measurer)
             var lines: [LineLayout] = []
             for line in wrapped {
                 let lineWords = line.map { indices[$0] }
-                let joined = lineWords.map { displayTexts[$0] }.joined(separator: " ")
+                let joined = lineWords.enumerated().map { ($0.offset == 0 || joins[$0.element] ? "" : " ") + displayTexts[$0.element] }.joined()
                 let baseWidth = measurer.width(of: joined, face: face, fontSize: baseSize)
                 var scale: CGFloat = 1.0
                 if baseWidth > 0 {
@@ -288,8 +299,20 @@ public final class CaptionsLayout {
                 var items: [(word: Int, x: CGFloat, width: CGFloat, coreX: CGFloat, coreWidth: CGFloat)] = []
                 var prefix = ""
                 for wordIndex in lineWords {
-                    let x = prefix.isEmpty ? 0.0 : measurer.width(of: prefix, face: face, fontSize: size)
+                    if !prefix.isEmpty && !joins[wordIndex] {
+                        prefix += " "
+                    }
                     let w = measurer.width(of: displayTexts[wordIndex], face: face, fontSize: size)
+                    let x: CGFloat
+                    if prefix.isEmpty {
+                        x = 0.0
+                    } else if joins[wordIndex] {
+                        // LuminaGram: where it is in the line. Before a character, Chinese punctuation is wider than at the
+                        // end, and there is a little space between Chinese and Latin letters.
+                        x = measurer.width(of: prefix + displayTexts[wordIndex], face: face, fontSize: size) - w
+                    } else {
+                        x = measurer.width(of: prefix, face: face, fontSize: size)
+                    }
                     let wordX = isRightToLeft ? lineWidth - x - w : x
                     // The plate's target, only measured where there is a plate. The leading part is drawn first:
                     // left of the core on a left-to-right line, right of it on a right-to-left one.
@@ -301,7 +324,7 @@ public final class CaptionsLayout {
                         coreX = isRightToLeft ? wordX + w - leadingWidth - coreWidth : wordX + leadingWidth
                     }
                     items.append((wordIndex, wordX, w, coreX, coreWidth))
-                    prefix += displayTexts[wordIndex] + " "
+                    prefix += displayTexts[wordIndex]
                 }
                 lines.append(LineLayout(
                     items: items,
@@ -431,6 +454,8 @@ public final class CaptionsLayout {
 
     private func build(group: Group, time: Double, trimRange: Range<Double>?, primary: Int?, scale: CGFloat, placeholder: Bool) -> CaptionsFrameState {
         var runs: [CaptionsFrameState.Run] = []
+        // LuminaGram: of the last run.
+        var line: Int?
         var lineExtents: [Int: (minX: CGFloat, maxX: CGFloat, alpha: CGFloat)] = [:]
         var cursor: CGRect?
         var highlight: CaptionsFrameState.Highlight?
@@ -503,7 +528,13 @@ public final class CaptionsLayout {
             } else {
                 lineExtents[placement.line] = (frame.minX, frame.maxX, alpha * scale)
             }
-            runs.append(CaptionsFrameState.Run(text: text, frame: frame, face: self.face, fontSize: placement.fontSize, alpha: alpha * scale))
+            if word.joinsPrevious, !placement.isRightToLeft, let last = runs.last, line == placement.line, last.alpha == alpha * scale {
+                // LuminaGram: characters that look alike are drawn at once.
+                runs[runs.count - 1] = CaptionsFrameState.Run(text: last.text + text, frame: last.frame.union(frame), face: last.face, fontSize: last.fontSize, alpha: last.alpha)
+            } else {
+                runs.append(CaptionsFrameState.Run(text: text, frame: frame, face: self.face, fontSize: placement.fontSize, alpha: alpha * scale))
+            }
+            line = placement.line
         }
 
         if let plateTarget {

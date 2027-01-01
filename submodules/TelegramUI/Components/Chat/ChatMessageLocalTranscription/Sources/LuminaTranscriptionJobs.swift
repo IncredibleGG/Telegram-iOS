@@ -18,12 +18,24 @@ public final class LuminaTranscriptionJobs {
         case delivered
     }
 
-    public static let shared = LuminaTranscriptionJobs()
+    /// A message for as long as it is the same one in the chat (`stableId`). Its id won't do: a message that is being sent
+    /// gets another one when it arrives, and a job that runs then is still its job.
+    public struct Key: Hashable {
+        private let accountPeerId: EnginePeer.Id
+        private let peerId: EnginePeer.Id
+        private let stableId: UInt32
+        /// For a message that isn't stored: it has no stable id, and its own doesn't change.
+        private let messageId: EngineMessage.Id?
 
-    private struct Key: Hashable {
-        let accountPeerId: EnginePeer.Id
-        let messageId: EngineMessage.Id
+        public init(accountPeerId: EnginePeer.Id, message: EngineMessage) {
+            self.accountPeerId = accountPeerId
+            self.peerId = message.id.peerId
+            self.stableId = message.stableId
+            self.messageId = message.stableId == 0 ? message.id : nil
+        }
     }
+
+    public static let shared = LuminaTranscriptionJobs()
 
     /// A stored text shows up at once; if it never does (the message was deleted), nothing waits for it after this.
     private static let deliveryTime = 3.0
@@ -35,8 +47,7 @@ public final class LuminaTranscriptionJobs {
     }
 
     /// Nil: no job.
-    public func state(accountPeerId: EnginePeer.Id, messageId: EngineMessage.Id) -> Signal<State?, NoError> {
-        let key = Key(accountPeerId: accountPeerId, messageId: messageId)
+    public func state(_ key: Key) -> Signal<State?, NoError> {
         return self.value.get()
         |> map { states -> State? in
             return states[key]
@@ -44,8 +55,7 @@ public final class LuminaTranscriptionJobs {
         |> distinctUntilChanged
     }
 
-    public func set(_ state: State?, accountPeerId: EnginePeer.Id, messageId: EngineMessage.Id) {
-        let key = Key(accountPeerId: accountPeerId, messageId: messageId)
+    public func set(_ state: State?, for key: Key) {
         self.states[key] = state
         self.value.set(self.states)
 

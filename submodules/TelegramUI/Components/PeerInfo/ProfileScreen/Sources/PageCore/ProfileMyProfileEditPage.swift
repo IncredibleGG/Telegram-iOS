@@ -4,6 +4,7 @@ import Display
 import TelegramCore
 import TelegramPresentationData
 import TelegramStringFormatting
+import TelegramUIPreferences
 import AccountContext
 import PhoneNumberFormat
 import PeerInfoData
@@ -35,7 +36,8 @@ enum ProfileMyProfileEditPage {
         }
         var phone = ""
         if case let .user(user) = data?.peer, let number = user.phone {
-            phone = formatPhoneNumber(context: context, number: number)
+            // LuminaGram: the account's own number, hidden by our switch.
+            phone = LuminaSettingsCache.settings.hideOwnPhone ? LuminaHidePhone.maskedText : formatPhoneNumber(context: context, number: number)
         }
         var username = ""
         if let addressName = data?.peer?.addressName, !addressName.isEmpty {

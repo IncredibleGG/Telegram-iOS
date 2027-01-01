@@ -64,7 +64,8 @@ func profileGroupContent(_ s: ProfileSnapshot, group: ProfileGroupSnapshot) -> P
         leadingCards.append(.community)
     }
 
-    var infoRows: [ProfileInfoRow] = []
+    // LuminaGram: our rows are the first, as today's.
+    var infoRows: [ProfileInfoRow] = s.lumina.infoRows
     if !group.isLegacy, let link = group.link, !link.main.isEmpty {
         infoRows.append(.groupLink(main: link.main, additional: link.additional))
     }
