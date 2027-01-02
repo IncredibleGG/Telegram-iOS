@@ -116,6 +116,7 @@ final class LuminaTranscriber {
     private var running: Job?
     private var isDictationActive = false
     private var dictationDisposable: Disposable?
+    private var settingsDisposable: Disposable?
     private var observers: [NSObjectProtocol] = []
 
     /// The model the user is being asked about, and the question itself.
@@ -132,6 +133,14 @@ final class LuminaTranscriber {
         self.dictationDisposable = (ChatInputDictationModels.dictationActivity.get()
         |> deliverOnMainQueue).startStrict(next: { [weak self] isActive in
             self?.dictationChanged(isActive)
+        })
+        self.settingsDisposable = (LuminaSettingsCache.changes()
+        |> deliverOnMainQueue).startStrict(next: { [weak self] settings in
+            guard let self, !settings.sttAutoPipeline else {
+                return
+            }
+            // "Auto-transcribe" is off: what it began isn't wanted any more.
+            self.end(self.jobs.values.filter { $0.isAutomatic })
         })
         self.observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main, using: { _ in
             LuminaSpeech.recognizer.releaseModels()
@@ -666,6 +675,16 @@ final class LuminaTranscriber {
             if case .downloading = job.stage {
                 self.end(job)
             }
+        }
+    }
+
+    /// Before they are done, and without a word. An automatic one may have another go later.
+    private func end(_ jobs: [Job]) {
+        // All out of the queue first: none is to get its turn when the one before it ends.
+        self.queue.removeAll(where: { job in jobs.contains(where: { $0 === job }) })
+        for job in jobs {
+            self.triedAutomatically[job.key] = nil
+            self.end(job)
         }
     }
 
