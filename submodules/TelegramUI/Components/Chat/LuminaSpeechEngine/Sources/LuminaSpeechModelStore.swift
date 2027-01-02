@@ -136,12 +136,13 @@ public final class LuminaSpeechModelStore {
         }
     }
     private var waiters: [Waiter] = []
-    /// Files of the official client that have the right name and size but another content.
-    private var refusedOfficialFiles = Set<String>()
 
     // Any thread.
     private let downloadsLock = NSLock()
     private var downloadPercents: [LuminaSpeechModel: Int] = [:]
+    private let refusedLock = NSLock()
+    /// Files of the official client that have the right name and size but another content.
+    private var refusedOfficialFiles = Set<String>()
 
     /// - Parameters:
     ///   - folder: ours alone: what the manifest doesn't name is removed from it.
@@ -354,19 +355,26 @@ public final class LuminaSpeechModelStore {
     }
 
     /// The official client's copies of the model, by name and size ("<document id>-zh.tzf"); what is in them is checked
-    /// when one is taken.
+    /// when one is taken. One that was refused then is no copy of it: the model still has to be downloaded.
     private func officialFiles(of model: LuminaSpeechModel) -> [URL] {
         guard let officialFolder = self.officialFolder, let names = try? FileManager.default.contentsOfDirectory(atPath: officialFolder.path) else {
             return []
         }
-        return names.filter { $0.hasSuffix("-\(model.name)") }.sorted().map { officialFolder.appendingPathComponent($0) }.filter { LuminaSpeechFiles.size($0) == model.rawSize }
+        self.refusedLock.lock()
+        let refused = self.refusedOfficialFiles
+        self.refusedLock.unlock()
+        return names.filter { $0.hasSuffix("-\(model.name)") }.sorted().map { officialFolder.appendingPathComponent($0) }.filter { !refused.contains($0.path) && LuminaSpeechFiles.size($0) == model.rawSize }
     }
 
     private func takeOfficialFile(of model: LuminaSpeechModel) -> Bool {
         let fileManager = FileManager.default
-        for source in self.officialFiles(of: model) where !self.refusedOfficialFiles.contains(source.path) {
+        for source in self.officialFiles(of: model) {
             guard LuminaSpeechFiles.matches(source, size: model.rawSize, sha256: model.rawSha256) else {
+                self.refusedLock.lock()
                 self.refusedOfficialFiles.insert(source.path)
+                self.refusedLock.unlock()
+                // Until now it counted as downloaded, and lists say so.
+                self.changed()
                 continue
             }
             let unfinished = self.unfinishedURL(of: model)

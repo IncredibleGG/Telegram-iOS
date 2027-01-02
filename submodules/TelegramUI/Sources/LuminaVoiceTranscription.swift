@@ -219,8 +219,17 @@ public enum LuminaVoiceTranscription {
     /// Stores what was written for `message`, and then its translation where the settings ask for one. `words`: with
     /// their times, if the engine says them. `language`: the code of the one it is in, if that is known.
     static func deliver(context: AccountContext, message: Message, engine: LuminaSttEngine, text: String, words: [TinyASRWord], language: String?) {
-        store(context: context, message: message, transcript: LuminaTranscript(engine: engine.rawValue, hasTranslation: false), text: text, words: words, inPlaceOf: nil)
+        let _ = (store(context: context, message: message, transcript: LuminaTranscript(engine: engine.rawValue, hasTranslation: false), text: text, words: words, inPlaceOf: nil)
+        |> deliverOnMainQueue).start(next: { isStored in
+            // Not for a message that was deleted while its text was being made: the text is shown nowhere, so it isn't
+            // sent to a translation service either.
+            if isStored {
+                translate(context: context, message: message, engine: engine, text: text, language: language)
+            }
+        })
+    }
 
+    private static func translate(context: AccountContext, message: Message, engine: LuminaSttEngine, text: String, language: String?) {
         // LuminaGram: what is said in a secret chat is never sent anywhere by itself.
         guard message.id.peerId.namespace != Namespaces.Peer.SecretChat else {
             return
@@ -257,7 +266,7 @@ public enum LuminaVoiceTranscription {
                 let peerId = message.id.peerId
                 // LuminaGram: the keyless google_web (GTX) endpoint fails transiently (network
                 // blips, HTTP 429, an occasional empty/echoed body). Chat translation hides this by
-                // being re-driven by chatTranslationState and retried on the next emission; deliver()
+                // being re-driven by chatTranslationState and retried on the next emission; this
                 // fires once, so without a retry a single blip is a permanent, visible miss for that
                 // transcript. Retry a few times with backoff, treating an empty body as retryable.
                 let _ = (translateTranscriptWithRetry(text: text, toLang: targetLang, peerId: peerId, context: context, attemptsLeft: 3)
@@ -272,7 +281,7 @@ public enum LuminaVoiceTranscription {
                     // Same two-segment-in-one-string shape as the Android port (LuminaVoiceToText):
                     // the transcription slot is a plain String, so a styled sub-line can't survive
                     // persistence - a blank line separates transcript from translation instead.
-                    store(context: context, message: message, transcript: LuminaTranscript(engine: engine.rawValue, hasTranslation: true), text: text + "\n\n" + translatedTrimmed, words: nil, inPlaceOf: text)
+                    let _ = store(context: context, message: message, transcript: LuminaTranscript(engine: engine.rawValue, hasTranslation: true), text: text + "\n\n" + translatedTrimmed, words: nil, inPlaceOf: text).start()
                 })
             })
         })
@@ -313,12 +322,14 @@ public enum LuminaVoiceTranscription {
 
     /// Everything at once, so the message is laid out once. The transcription's id is 0, which says that no server knows
     /// it (`storeLocallyTranscribedAudio`): there is nothing to rate. `inPlaceOf`: only if that is still the message's
-    /// text, which may have been made anew in the meantime. `words`: see `LuminaTranscript.stored`.
-    private static func store(context: AccountContext, message: Message, transcript: LuminaTranscript, text: String, words: [TinyASRWord]?, inPlaceOf previousText: String?) {
-        let _ = context.account.postbox.transaction { transaction -> Void in
+    /// text, which may have been made anew in the meantime. `words`: see `LuminaTranscript.stored`. It says whether the
+    /// message has got it: it may be gone.
+    private static func store(context: AccountContext, message: Message, transcript: LuminaTranscript, text: String, words: [TinyASRWord]?, inPlaceOf previousText: String?) -> Signal<Bool, NoError> {
+        return context.account.postbox.transaction { transaction -> Bool in
             guard let messageId = currentId(of: message, transaction: transaction) else {
-                return
+                return false
             }
+            var isStored = false
             transaction.updateMessage(messageId, update: { currentMessage in
                 if let previousText {
                     guard let current = currentMessage.attributes.first(where: { $0 is AudioTranscriptionMessageAttribute }) as? AudioTranscriptionMessageAttribute, current.text == previousText else {
@@ -329,9 +340,11 @@ public enum LuminaVoiceTranscription {
                 var attributes = currentMessage.attributes.filter { !($0 is AudioTranscriptionMessageAttribute) && !($0 is DerivedDataMessageAttribute) }
                 attributes.append(AudioTranscriptionMessageAttribute(id: 0, text: text, isPending: false, didRate: false, error: nil))
                 attributes.append(DerivedDataMessageAttribute(data: transcript.stored(in: currentMessage.derivedDataAttribute?.data ?? [:], words: words)))
+                isStored = true
                 return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
             })
-        }.start()
+            return isStored
+        }
     }
 
     // MARK: - Reading-language resolution (mirrors Android LuminaVoiceToText.readLanguage order:

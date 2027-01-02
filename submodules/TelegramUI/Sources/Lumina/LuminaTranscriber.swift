@@ -124,8 +124,9 @@ final class LuminaTranscriber {
     /// Those the user wants and that haven't arrived yet: not asked about again. So are those on their way from the
     /// list in the settings.
     private var agreed = Set<LuminaSpeechModel>()
-    /// Messages "Auto-transcribe" has had a go at.
-    private var triedAutomatically = Set<Key>()
+    /// Messages "Auto-transcribe" has had a go at, and with which engine: after a change of the engine in the settings
+    /// the other one has its go as well.
+    private var triedAutomatically: [Key: LuminaSttEngine] = [:]
 
     private init() {
         self.dictationDisposable = (ChatInputDictationModels.dictationActivity.get()
@@ -172,10 +173,12 @@ final class LuminaTranscriber {
 
     func transcribeAutomatically(context: AccountContext, message: EngineMessage, file: TelegramMediaFile) {
         let key = Key(accountPeerId: context.account.peerId, message: message)
-        guard self.jobs[key] == nil, self.triedAutomatically.insert(key).inserted else {
+        let engine = LuminaSettingsCache.settings.voiceToTextEngine
+        guard self.jobs[key] == nil, self.triedAutomatically[key] != engine else {
             return
         }
-        self.start(Job(key: key, context: context, message: message, file: file, engine: LuminaSettingsCache.settings.voiceToTextEngine, isAutomatic: true, controller: nil))
+        self.triedAutomatically[key] = engine
+        self.start(Job(key: key, context: context, message: message, file: file, engine: engine, isAutomatic: true, controller: nil))
     }
 
     // MARK: - Before its turn
@@ -205,7 +208,7 @@ final class LuminaTranscriber {
             }
             if job.isAutomatic {
                 // Another go when the message is on the screen again.
-                self.triedAutomatically.remove(job.key)
+                self.triedAutomatically[job.key] = nil
             }
             self.fail(job, .audio(failure))
         }))

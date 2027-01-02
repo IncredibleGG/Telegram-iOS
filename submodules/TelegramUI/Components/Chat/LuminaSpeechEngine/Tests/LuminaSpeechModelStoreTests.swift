@@ -381,6 +381,38 @@ final class LuminaSpeechModelStoreTests: XCTestCase {
         XCTAssertEqual(FakeMirror.ranges(fake.model).count, 1)
     }
 
+    /// Nobody can tell by its name and size that it is another version. Once it was looked at, it doesn't count as
+    /// downloaded any more, and whoever shows that is told.
+    func testARefusedOfficialFileIsNotShownAsDownloaded() throws {
+        let fake = FakeModel("model.tzf", seed: 16)
+        var other = fake.raw
+        other[0] ^= 1
+        try other.write(to: self.officialFolder.appendingPathComponent("78-model.tzf"))
+        let store = self.store()
+        XCTAssertTrue(store.isDownloaded(fake.model))
+        let changed = self.expectation(forNotification: LuminaSpeechModelStore.didChange, object: nil)
+        let asked = self.expectation(description: "asked")
+        store.take([fake.model]) { isHere in
+            XCTAssertFalse(isHere)
+            asked.fulfill()
+        }
+        self.wait(for: [asked, changed], timeout: 10.0)
+        XCTAssertFalse(store.isDownloaded(fake.model))
+        // Looked at once: the next time nothing has changed.
+        let unchanged = self.expectation(forNotification: LuminaSpeechModelStore.didChange, object: nil)
+        unchanged.isInverted = true
+        store.take([fake.model]) { isHere in
+            XCTAssertFalse(isHere)
+        }
+        self.wait(for: [unchanged], timeout: 0.5)
+        // The right one beside it is taken.
+        try fake.raw.write(to: self.officialFolder.appendingPathComponent("79-model.tzf"))
+        XCTAssertTrue(store.isDownloaded(fake.model))
+        self.assertSuccess(self.get([fake.model], from: store).result)
+        XCTAssertEqual(store.contents(of: fake.model), fake.raw)
+        XCTAssertEqual(FakeMirror.ranges(fake.model).count, 0)
+    }
+
     /// What an older version of the app or a crash left in the folder goes; a part of a model we know stays.
     func testLeftoversAreRemoved() throws {
         let known = LuminaSpeechManifest.voiceActivity
