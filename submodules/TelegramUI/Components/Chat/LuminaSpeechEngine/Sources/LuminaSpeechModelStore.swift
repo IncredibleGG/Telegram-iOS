@@ -88,7 +88,9 @@ public final class LuminaSpeechModelStore {
         var output: FileHandle?
         /// Bytes of the gzipped file that are here.
         var received: Int64 = 0
-        /// Tries in a row that brought nothing.
+        /// The most of them there have been: a server that begins with the first byte each time brings the same ones again.
+        var furthest: Int64 = 0
+        /// Tries in a row that got no further.
         var failures = 0
         /// Times that the finished file was the wrong one.
         var wrongFiles = 0
@@ -574,7 +576,10 @@ public final class LuminaSpeechModelStore {
             return
         }
         transfer.received += Int64(data.count)
-        transfer.failures = 0
+        if transfer.received > transfer.furthest {
+            transfer.furthest = transfer.received
+            transfer.failures = 0
+        }
         self.report(transfer.model)
     }
 
@@ -613,6 +618,7 @@ public final class LuminaSpeechModelStore {
     private func startOver(_ transfer: Transfer) {
         try? FileManager.default.removeItem(at: self.partURL(of: transfer.model))
         transfer.received = 0
+        transfer.furthest = 0
         transfer.wrongFiles += 1
         if transfer.wrongFiles < 2 {
             self.log?("\(transfer.model.file): not the file it should be, once more")

@@ -167,6 +167,27 @@ final class LuminaSpeechModelStoreTests: XCTestCase {
         XCTAssertEqual(store.contents(of: fake.model), fake.raw)
     }
 
+    /// Such a server that never gets to the end of the file, whether its answer just ends or the connection breaks: it
+    /// isn't asked for ever.
+    func testAServerThatGetsNoFurther() {
+        let fake = FakeModel("model.tzf", seed: 18)
+        for answer in [FakeMirror.Answer(honorsRange: false, endsAfter: 200_000), FakeMirror.Answer(honorsRange: false, breaksAfter: 200_000)] {
+            FakeMirror.reset()
+            FakeMirror.serve(fake.zipped, for: fake.model, answers: Array(repeating: answer, count: 20))
+            let store = self.store()
+            self.assertFailure(self.get([fake.model], from: store).result, .offline)
+            XCTAssertFalse(store.isDownloaded(fake.model))
+            XCTAssertEqual(FakeMirror.ranges(fake.model).count, 3)
+            store.delete([fake.model])
+        }
+
+        // A little further each time is enough, however often it breaks.
+        FakeMirror.serve(fake.zipped, for: fake.model, answers: (1 ... 5).map { FakeMirror.Answer(honorsRange: false, breaksAfter: $0 * 50_000) })
+        let store = self.store()
+        self.assertSuccess(self.get([fake.model], from: store).result)
+        XCTAssertEqual(store.contents(of: fake.model), fake.raw)
+    }
+
     func testAMissingFile() {
         let fake = FakeModel("model.tzf", seed: 8)
         let store = self.store()
