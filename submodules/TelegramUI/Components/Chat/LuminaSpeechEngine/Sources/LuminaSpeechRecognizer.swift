@@ -64,6 +64,11 @@ public final class LuminaSpeechRecognizer {
         case refused(String)
     }
 
+    /// How many readings the recognizer follows side by side. It takes the most probable one at the end, whatever its
+    /// length is, and with four (`DictationDeviceCapability.beamWidth`) it preferred one without a passage that is clearly
+    /// spoken in 3 of 1500 recordings of real people; with two it did so once. The share of wrong words is the same.
+    private static let readings: UInt32 = 2
+
     private let store: LuminaSpeechModelStore
     private let callbackQueue: DispatchQueue
     private let idleRelease: Double
@@ -111,7 +116,7 @@ public final class LuminaSpeechRecognizer {
             var percent = -1
             for range in LuminaSpeechParts.ranges(of: samples, sampleRate: LuminaSpeechRecognizer.sampleRate, longest: self.longestPart) {
                 let silence = LuminaSpeechParts.leadingSilence(before: samples[range], sampleRate: LuminaSpeechRecognizer.sampleRate)
-                guard let file = TinyASRFile(models: models, samples: [Float](repeating: 0.0, count: silence) + samples[range], languages: [label], beam: DictationDeviceCapability.beamWidth, preferredCodes: [label: pack.code]) else {
+                guard let file = TinyASRFile(models: models, samples: [Float](repeating: 0.0, count: silence) + samples[range], languages: [label], beam: LuminaSpeechRecognizer.readings, preferredCodes: [label: pack.code]) else {
                     throw Failure.refused("\(pack.model.name) has no \(pack.code)")
                 }
                 let partStart = Double(range.lowerBound) / Double(LuminaSpeechRecognizer.sampleRate)
