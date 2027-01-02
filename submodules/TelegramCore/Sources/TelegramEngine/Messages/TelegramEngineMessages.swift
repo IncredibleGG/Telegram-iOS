@@ -1273,12 +1273,30 @@ public extension TelegramEngine {
             |> ignoreValues
         }
         
-        public func getRelativeUnreadChatListIndex(filtered: Bool, position: EngineChatList.RelativePosition, groupId: EngineChatList.Group) -> Signal<EngineChatList.Item.Index?, NoError> {
+        /// `luminaHiddenPeerIds`: chats that are hidden right now (LuminaGram's chat-lock / private folder). They are
+        /// passed over, the search goes on in the same direction.
+        public func getRelativeUnreadChatListIndex(filtered: Bool, position: EngineChatList.RelativePosition, groupId: EngineChatList.Group, luminaHiddenPeerIds: Set<Int64>? = nil) -> Signal<EngineChatList.Item.Index?, NoError> {
             guard let position = position._asPosition() else {
                 return .single(nil)
             }
             return self.account.postbox.transaction { transaction -> EngineChatList.Item.Index? in
-                return transaction.getRelativeUnreadChatListIndex(filtered: filtered, position: position, groupId: groupId._asGroup()).flatMap(EngineChatList.Item.Index.chatList)
+                let start: ChatListIndex?
+                switch position {
+                case let .later(index), let .earlier(index):
+                    start = index
+                }
+                return luminaFirstVisiblePosition(after: start, next: { index -> ChatListIndex? in
+                    let nextPosition: ChatListRelativePosition
+                    switch position {
+                    case .later:
+                        nextPosition = .later(than: index)
+                    case .earlier:
+                        nextPosition = .earlier(than: index)
+                    }
+                    return transaction.getRelativeUnreadChatListIndex(filtered: filtered, position: nextPosition, groupId: groupId._asGroup())
+                }, isHidden: { index in
+                    return luminaHiddenPeerIds?.contains(index.messageIndex.id.peerId.toInt64()) ?? false
+                }).flatMap(EngineChatList.Item.Index.chatList)
             }
         }
         

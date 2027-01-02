@@ -3,6 +3,7 @@ import UIKit
 import Display
 import SwiftSignalKit
 import TelegramCore
+import TelegramUIPreferences
 import LegacyComponents
 import TelegramPresentationData
 import ItemListUI
@@ -264,10 +265,12 @@ func deleteAccountDataController(context: AccountContext, mode: DeleteAccountDat
     switch mode {
         case .peers:
             peers = combineLatest(
-                context.engine.peers.recentPeers()
-                |> map { recentPeers -> [EnginePeer] in
+                // LuminaGram: chat-lock / private folder (LuminaChatLock.swift). Without frequent contacts whose chat is
+                // hidden right now.
+                combineLatest(context.engine.peers.recentPeers(), LuminaChatLock.hiddenPeerIds(accountManager: context.sharedContext.accountManager))
+                |> map { recentPeers, hiddenPeerIds -> [EnginePeer] in
                     if case let .peers(peers) = recentPeers {
-                        return peers.map { EnginePeer($0) }
+                        return peers.filter { hiddenPeerIds?.contains($0.id.toInt64()) != true }.map { EnginePeer($0) }
                     } else {
                         return []
                     }

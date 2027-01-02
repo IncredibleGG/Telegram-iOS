@@ -518,21 +518,19 @@ public final class AttachmentFileSearchContainerNode: SearchDisplayControllerCon
             case .recent:
                 shared = .single(nil)
                 |> then(
-                    context.engine.messages.searchMessages(location: .sentMedia(tags: [.file]), query: query, state: nil)
+                    luminaVisibleMessages(context: context, location: .sentMedia(tags: [.file]), query: query)
                     |> delay(0.6, queue: Queue.mainQueue())
-                    |> map { result -> [EngineRawMessage]? in
-                        return result.0.messages
-                    }
+                    |> map(Optional.init)
                 )
                 savedMusic = .single(nil)
                 globalMusic = .single(nil)
             case .audio:
                 shared = .single(nil)
                 |> then(
-                    context.engine.messages.searchMessages(location: .general(scope: .everywhere, groupId: nil, tags: [.music], minDate: nil, maxDate: nil, folderId: nil, communityId: nil), query: query, state: nil)
+                    luminaVisibleMessages(context: context, location: .general(scope: .everywhere, groupId: nil, tags: [.music], minDate: nil, maxDate: nil, folderId: nil, communityId: nil), query: query)
                     |> delay(0.6, queue: Queue.mainQueue())
-                    |> map { result -> [EngineRawMessage]? in
-                        return result.0.messages.filter { !$0.isRestricted(platform: "ios", contentSettings: context.currentContentSettings.with { $0 }) }
+                    |> map { messages -> [EngineRawMessage]? in
+                        return messages.filter { !$0.isRestricted(platform: "ios", contentSettings: context.currentContentSettings.with { $0 }) }
                     }
                 )
                 savedMusic = .single(nil)

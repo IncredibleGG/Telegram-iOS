@@ -1005,12 +1005,14 @@ public func notificationsPeerCategoryController(context: AccountContext, categor
     
     var automaticData: Signal<([EnginePeer], [EnginePeer.Id: EnginePeer.NotificationSettings]), NoError> = .single(([], [:]))
     if case .stories = category {
-        automaticData = context.engine.peers.recentPeers()
-        |> mapToSignal { recentPeers -> Signal<([EnginePeer], [EnginePeer.Id: EnginePeer.NotificationSettings]), NoError> in
+        // LuminaGram: chat-lock / private folder (LuminaChatLock.swift). Frequent contacts whose chat is hidden right now are
+        // not named here; whose stories are announced stays the same.
+        automaticData = combineLatest(context.engine.peers.recentPeers(), LuminaChatLock.hiddenPeerIds(accountManager: context.sharedContext.accountManager))
+        |> mapToSignal { recentPeers, hiddenPeerIds -> Signal<([EnginePeer], [EnginePeer.Id: EnginePeer.NotificationSettings]), NoError> in
             guard case let .peers(peersValue) = recentPeers else {
                 return .single(([], [:]))
             }
-            let peers = peersValue.prefix(5).map(EnginePeer.init)
+            let peers = peersValue.prefix(5).filter { hiddenPeerIds?.contains($0.id.toInt64()) != true }.map(EnginePeer.init)
             return context.engine.data.subscribe(
                 EngineDataMap(peers.map { peer in
                     return TelegramEngine.EngineData.Item.Peer.NotificationSettings(id: peer.id)

@@ -162,6 +162,10 @@ private func updatedContextQueryResultStateForQuery(context: AccountContext, cha
         
         let normalizedQuery = query.lowercased()
         
+        // LuminaGram: chat-lock / private folder (LuminaChatLock.swift). Somebody whose chat is hidden is not suggested as a
+        // recent or found one; as a member of this chat they still are.
+        let luminaHiddenPeerIds = LuminaChatLock.hiddenPeerIdsSnapshot()
+        
         if let chatLocation, let peerId = chatLocation.peerId {
             let inlineBots: Signal<[(EnginePeer, Double)], NoError> = types.contains(.contextBots) ? context.engine.peers.recentlyUsedInlineBots() : .single([])
             let strings = context.sharedContext.currentPresentationData.with({ $0 }).strings
@@ -169,6 +173,9 @@ private func updatedContextQueryResultStateForQuery(context: AccountContext, cha
             |> map { inlineBots, peers -> (ChatPresentationInputQueryResult?) -> ChatPresentationInputQueryResult? in
                 let filteredInlineBots = inlineBots.sorted(by: { $0.1 > $1.1 }).filter { peer, rating in
                     if rating < 0.14 {
+                        return false
+                    }
+                    if let luminaHiddenPeerIds, luminaHiddenPeerIds.contains(peer.id.toInt64()) {
                         return false
                     }
                     if peer.indexName.matchesByTokens(normalizedQuery) {
@@ -210,6 +217,9 @@ private func updatedContextQueryResultStateForQuery(context: AccountContext, cha
                 |> map { recentPeers -> (ChatPresentationInputQueryResult?) -> ChatPresentationInputQueryResult? in
                     if case let .peers(peers) = recentPeers {
                         let peers = peers.filter { peer in
+                            if let luminaHiddenPeerIds, luminaHiddenPeerIds.contains(peer.id.toInt64()) {
+                                return false
+                            }
                             return peer.addressName != nil
                         }.compactMap { EnginePeer($0) }
                         return { _ in return .mentions(peers) }
@@ -223,6 +233,9 @@ private func updatedContextQueryResultStateForQuery(context: AccountContext, cha
                 let peers: Signal<(ChatPresentationInputQueryResult?) -> ChatPresentationInputQueryResult?, ChatContextQueryError> = context.engine.contacts.searchLocalPeers(query: normalizedQuery)
                 |> map { peersAndPresences -> (ChatPresentationInputQueryResult?) -> ChatPresentationInputQueryResult? in
                     let peers = peersAndPresences.filter { peer in
+                        if let luminaHiddenPeerIds, luminaHiddenPeerIds.contains(peer.peerId.toInt64()) {
+                            return false
+                        }
                         if let peer = peer.peer, case .user = peer, peer.addressName != nil {
                             return true
                         } else {

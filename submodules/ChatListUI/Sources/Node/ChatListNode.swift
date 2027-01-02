@@ -2251,7 +2251,7 @@ public final class ChatListNode: ListViewImpl {
         |> distinctUntilChanged
         |> mapToSignal { request -> Signal<(ChatListNodeViewUpdate, ChatListFilter?), NoError> in
             let listLocation = request.location
-            return chatListViewForLocation(chatListLocation: location, location: listLocation, account: context.account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer, unreadOnly: request.unreadOnly)
+            return chatListViewForLocation(chatListLocation: location, location: listLocation, account: context.account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer, unreadOnly: request.unreadOnly, luminaHiddenPeerIds: LuminaChatLock.hiddenPeerIds(accountManager: context.sharedContext.accountManager))
             |> map { update in
                 return (update, listLocation.filter)
             }
@@ -4087,6 +4087,8 @@ public final class ChatListNode: ListViewImpl {
         }
         
         let engine = self.context.engine
+        // LuminaGram: chat-lock / private folder. A hidden chat has no row in the list, so the shortcut passes over it.
+        let luminaHiddenPeerIds = LuminaChatLock.hiddenPeerIdsSnapshot()
         return self.context.sharedContext.accountManager.transaction { transaction -> Signal<EngineChatList.Item.Index?, NoError> in
             var filter = true
             if let inAppNotificationSettings = transaction.getSharedData(ApplicationSpecificSharedDataKeys.inAppNotificationSettings)?.get(InAppNotificationSettings.self) {
@@ -4095,7 +4097,7 @@ public final class ChatListNode: ListViewImpl {
                         filter = true
                 }
             }
-            return engine.messages.getRelativeUnreadChatListIndex(filtered: filter, position: position, groupId: groupId)
+            return engine.messages.getRelativeUnreadChatListIndex(filtered: filter, position: position, groupId: groupId, luminaHiddenPeerIds: luminaHiddenPeerIds)
         }
         |> switchToLatest
     }
@@ -4221,15 +4223,19 @@ public final class ChatListNode: ListViewImpl {
                         shouldLoadCanMessagePeer = false
                     }
                     
-                    let _ = (chatListViewForLocation(chatListLocation: .chatList(groupId: groupId), location: .initial(count: 10, filter: filter), account: self.context.account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer, unreadOnly: self.isUnreadOnly)
+                    // LuminaGram: chat-lock / private folder. Hidden chats have no row in the list and are not counted, so
+                    // as many more are loaded.
+                    let luminaHiddenPeerIds = LuminaChatLock.hiddenPeerIdsSnapshot()
+                    let _ = (chatListViewForLocation(chatListLocation: .chatList(groupId: groupId), location: .initial(count: 10 + (luminaHiddenPeerIds?.count ?? 0), filter: filter), account: self.context.account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer, unreadOnly: self.isUnreadOnly)
                     |> take(1)
                     |> deliverOnMainQueue).startStandalone(next: { update in
-                        let items = update.list.items
-                        if items.count > index {
-                            let item = items[9 - index - 1]
+                        let item = luminaNumberedChat(in: update.list.items, index: index, isHidden: { item in
+                            return luminaHiddenPeerIds?.contains(item.renderedPeer.peerId.toInt64()) ?? false
+                        })
+                        if let item, let peer = item.renderedPeer.peer {
                             let location: ChatListNodeLocation = .scroll(index: item.index, sourceIndex: .chatList(.absoluteLowerBound), scrollPosition: .center(.top), animated: true, filter: filter)
                             self.setChatListLocation(location)
-                            self.peerSelected?(EnginePeer(item.renderedPeer.peer!._asPeer()), nil, false, false, nil)
+                            self.peerSelected?(EnginePeer(peer._asPeer()), nil, false, false, nil)
                         }
                     })
                 })

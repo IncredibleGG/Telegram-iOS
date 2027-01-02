@@ -337,6 +337,14 @@ public final class GlobalControlPanelsContext {
                 
                 let starsSubscriptionsContextPromise = Promise<StarsSubscriptionsContext?>(nil)
                 
+                // LuminaGram: chat-lock / private folder (LuminaChatLock.swift). The notice above the chat list names nobody
+                // whose chat is hidden right now.
+                let luminaHiddenPeerIds = LuminaChatLock.hiddenPeerIds(accountManager: context.sharedContext.accountManager)
+                let contactBirthdays = combineLatest(context.account.stateManager.contactBirthdays, luminaHiddenPeerIds)
+                |> map { birthdays, hiddenPeerIds -> [EnginePeer.Id: TelegramBirthday] in
+                    return birthdays.filter { hiddenPeerIds?.contains($0.key.toInt64()) != true }
+                }
+                
                 let suggestedChatListNoticeSignal: Signal<ChatListNotice?, NoError> = combineLatest(
                     context.engine.notices.getServerProvidedSuggestions(),
                     context.engine.notices.getServerDismissedSuggestions(),
@@ -347,7 +355,7 @@ public final class GlobalControlPanelsContext {
                         TelegramEngine.EngineData.Item.Peer.Peer(id: context.account.peerId),
                         TelegramEngine.EngineData.Item.Peer.Birthday(id: context.account.peerId)
                     ),
-                    context.account.stateManager.contactBirthdays,
+                    contactBirthdays,
                     starsSubscriptionsContextPromise.get(),
                     accountFreezeConfiguration
                 )
@@ -393,12 +401,15 @@ public final class GlobalControlPanelsContext {
                         return .single(.accountFreeze)
                     } else if suggestions.contains(.starsSubscriptionLowBalance) {
                         if let starsSubscriptionsContext {
-                            return starsSubscriptionsContext.state
-                            |> map { state in
+                            return combineLatest(starsSubscriptionsContext.state, luminaHiddenPeerIds)
+                            |> map { state, hiddenPeerIds in
                                 if state.balance > StarsAmount.zero && !state.subscriptions.isEmpty {
+                                    // The sum is for all of them: with a hidden one among them none is named, the notice then
+                                    // speaks of "your subscriptions".
+                                    let peers = state.subscriptions.map { $0.peer }
                                     return .starsSubscriptionLowBalance(
                                         amount: state.balance,
-                                        peers: state.subscriptions.map { $0.peer }
+                                        peers: peers.contains(where: { hiddenPeerIds?.contains($0.id.toInt64()) == true }) ? [] : peers
                                     )
                                 } else {
                                     return nil

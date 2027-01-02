@@ -104,7 +104,9 @@ private func aggregateCommunityReadCounters(peerIds: [PeerId], readStates: [Peer
     return EnginePeerReadCounters(state: CombinedPeerReadState(states: [(namespace, peerReadState)]), isMuted: false)
 }
 
-public func communityChatListItemSummaries(postbox: Postbox, communityIds: [PeerId]) -> Signal<[PeerId: CommunityChatListItemSummary], NoError> {
+/// `luminaHiddenPeerIds`: chats that are hidden right now (LuminaGram's chat-lock / private folder). No message of theirs
+/// is a community's `topMessage`. Its counters stay those of all its chats.
+public func communityChatListItemSummaries(postbox: Postbox, communityIds: [PeerId], luminaHiddenPeerIds: Signal<Set<Int64>?, NoError> = .single(nil)) -> Signal<[PeerId: CommunityChatListItemSummary], NoError> {
     return communityChatListLinkedPeers(postbox: postbox, communityIds: communityIds)
     |> mapToSignal { linkedPeers -> Signal<[PeerId: CommunityChatListItemSummary], NoError> in
         let allPeerIds = uniquePeerIds(linkedPeers.communityIds.flatMap { communityId in
@@ -146,15 +148,15 @@ public func communityChatListItemSummaries(postbox: Postbox, communityIds: [Peer
             return result
         }
 
-        return combineLatest(topMessages, readCounts)
-        |> map { topMessages, readCounts -> [PeerId: CommunityChatListItemSummary] in
+        return combineLatest(topMessages, readCounts, luminaHiddenPeerIds)
+        |> map { topMessages, readCounts, luminaHiddenPeerIds -> [PeerId: CommunityChatListItemSummary] in
             var result: [PeerId: CommunityChatListItemSummary] = [:]
 
             for communityId in linkedPeers.communityIds {
                 let peerIds = linkedPeers.peerIds[communityId] ?? []
-                let topMessage = peerIds.compactMap { peerId in
-                    return topMessages[peerId]
-                }.max(by: { lhs, rhs in
+                let topMessage = luminaNewestVisibleItem(of: peerIds, lastItems: topMessages, isHidden: { peerId in
+                    return luminaHiddenPeerIds?.contains(peerId.toInt64()) ?? false
+                }, isOlder: { lhs, rhs in
                     return lhs.index < rhs.index
                 })
 

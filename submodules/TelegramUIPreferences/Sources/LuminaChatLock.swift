@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import TelegramCore
 import SwiftSignalKit
 
@@ -25,7 +26,8 @@ import SwiftSignalKit
 //
 // isHidden(_:) returns false (show it) for anything it is unsure about: revealed, no code
 // configured, or the peer simply not in the locked set. Losing sight of a conversation is far
-// worse than briefly showing one.
+// worse than briefly showing one. The one thing that is not taken for "no code" is a phone that
+// is locked right now - see hasSecretCode(_:).
 //
 // NO VAULT-CODE FALLBACK ON iOS. Desktop and Android fall back to the disguise vault's decoy
 // unlock code when no dedicated chatLockCode is set; the disguise vault is explicitly
@@ -53,8 +55,29 @@ public enum LuminaChatLock {
 
     // Whether a dedicated reveal code is configured. No vault fallback on iOS - see above.
     public static func hasSecretCode() -> Bool {
-        let code = LuminaKeychain.get(LuminaKeychainKey.chatLockCode) ?? ""
-        return !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return hasSecretCode(LuminaKeychain.getData(LuminaKeychainKey.chatLockCode))
+    }
+
+    // The code is stored so that it can be read only while the phone is unlocked, but the app goes
+    // on running behind the lock screen (a call, a voice message, a push) and rebuilds its lists
+    // there. An item that exists and may not be read right now (errSecInteractionNotAllowed) is
+    // therefore a code, or the locked chats would be back in the list after every such moment.
+    // Only that one answer: with any other failure the chats are shown, because in a side-loaded
+    // install the Keychain can fail for good and nobody could ever reveal them again. Without a
+    // code nothing changes, a missing item is "not found" on a locked phone as well.
+    static func hasSecretCode(_ lookup: LuminaKeychain.DataLookup) -> Bool {
+        switch lookup {
+        case let .found(data):
+            return !trimmedCode(String(data: data, encoding: .utf8)).isEmpty
+        case .notFound:
+            return false
+        case let .unavailable(status):
+            return status == errSecInteractionNotAllowed
+        }
+    }
+
+    private static func trimmedCode(_ text: String?) -> String {
+        return (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // Should this conversation be hidden from the list and search right now? Fail-open:
@@ -95,12 +118,12 @@ public enum LuminaChatLock {
     }
 
     // hiddenPeerIdsSnapshot() for a screen that stays open while the folder is revealed or
-    // changed: the current value at once (synchronously, when subscribed to), then a new one
-    // whenever it differs. ChatListSearchContainerNode.swift takes one of these for the whole
-    // search screen, so the Keychain is read once per search and not once per pane or query.
+    // changed: the current value at once (synchronously, when subscribed to on the main queue),
+    // then a new one whenever it differs. ChatListSearchContainerNode.swift takes one of these
+    // for the whole search screen, so the Keychain is read once per search and not once per pane
+    // or query.
     public static func hiddenPeerIds(accountManager: AccountManager<TelegramAccountManagerTypes>) -> Signal<Set<Int64>?, NoError> {
-        return Signal<Void, NoError>.single(Void())
-        |> then(changes(accountManager: accountManager))
+        return nowAndChanges(accountManager: accountManager)
         |> map { _ -> Set<Int64>? in
             return hiddenPeerIdsSnapshot()
         }
@@ -154,15 +177,23 @@ public enum LuminaChatLock {
         if LuminaSettingsCache.settings.lockedChats.isEmpty {
             return false
         }
-        let code = (LuminaKeychain.get(LuminaKeychainKey.chatLockCode) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if code.isEmpty {
-            return false
-        }
-        if text.trimmingCharacters(in: .whitespacesAndNewlines) != code {
+        if !isSecretCode(text) {
             return false
         }
         reveal()
         return true
+    }
+
+    // Whether `text` is the code and nothing else, whatever state the folder is in. A search
+    // field must not search for it: the query would go to Telegram, and with the chats revealed
+    // already (or none locked) maybeReveal(fromQuery:) has nothing to do and lets it pass. Always
+    // false without a code. A longer text that begins with the code is an ordinary search.
+    public static func isSecretCode(_ text: String) -> Bool {
+        let text = trimmedCode(text)
+        if text.isEmpty {
+            return false
+        }
+        return text == trimmedCode(LuminaKeychain.get(LuminaKeychainKey.chatLockCode))
     }
 
     // Adds peerId to the locked set. Callers MUST check hasSecretCode() first (see the
@@ -199,6 +230,17 @@ public enum LuminaChatLock {
     public static func changes(accountManager: AccountManager<TelegramAccountManagerTypes>) -> Signal<Void, NoError> {
         ensureSubscribedToSettings(accountManager: accountManager)
         return changesPipe.signal()
+    }
+
+    // Fires at once and then whenever changes() does. It is followed on the main queue, which the
+    // reveal flag and changes() belong to, also where it is part of a signal that runs elsewhere:
+    // otherwise a change could fall between the first value and the subscription, and be missed.
+    private static func nowAndChanges(accountManager: AccountManager<TelegramAccountManagerTypes>) -> Signal<Void, NoError> {
+        return deferred { () -> Signal<Void, NoError> in
+            return .single(Void())
+            |> then(changes(accountManager: accountManager))
+        }
+        |> runOn(Queue.mainQueue())
     }
 
     private static func ensureSubscribedToSettings(accountManager: AccountManager<TelegramAccountManagerTypes>) {

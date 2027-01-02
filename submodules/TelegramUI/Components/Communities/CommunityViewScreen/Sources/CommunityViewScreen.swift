@@ -913,6 +913,7 @@ private final class CommunityViewContentComponent: Component {
     let pendingRequestInFlightPeerId: EnginePeer.Id?
     let pendingRequestInFlightApprove: Bool?
     let joinedPeerIds: Set<EnginePeer.Id>
+    let luminaHiddenPeerIds: Set<Int64>?
     let selectionOptions: CommunityPeerSelectionOptions?
     let toggleCollapsed: (Bool) -> Void
     let setRequestApproval: (CommunityPeerRequest, EnginePeer, Bool) -> Void
@@ -935,6 +936,7 @@ private final class CommunityViewContentComponent: Component {
         pendingRequestInFlightPeerId: EnginePeer.Id?,
         pendingRequestInFlightApprove: Bool?,
         joinedPeerIds: Set<EnginePeer.Id>,
+        luminaHiddenPeerIds: Set<Int64>?,
         selectionOptions: CommunityPeerSelectionOptions?,
         toggleCollapsed: @escaping (Bool) -> Void,
         setRequestApproval: @escaping (CommunityPeerRequest, EnginePeer, Bool) -> Void,
@@ -956,6 +958,7 @@ private final class CommunityViewContentComponent: Component {
         self.pendingRequestInFlightPeerId = pendingRequestInFlightPeerId
         self.pendingRequestInFlightApprove = pendingRequestInFlightApprove
         self.joinedPeerIds = joinedPeerIds
+        self.luminaHiddenPeerIds = luminaHiddenPeerIds
         self.selectionOptions = selectionOptions
         self.toggleCollapsed = toggleCollapsed
         self.setRequestApproval = setRequestApproval
@@ -1005,6 +1008,9 @@ private final class CommunityViewContentComponent: Component {
             return false
         }
         if lhs.joinedPeerIds != rhs.joinedPeerIds {
+            return false
+        }
+        if lhs.luminaHiddenPeerIds != rhs.luminaHiddenPeerIds {
             return false
         }
         if lhs.selectionOptions !== rhs.selectionOptions {
@@ -1229,6 +1235,11 @@ private final class CommunityViewContentComponent: Component {
             var result: [CommunityViewRow] = []
             for linkedPeer in cachedData.linkedPeers {
                 guard let peer = component.peers[linkedPeer.peerId] else {
+                    continue
+                }
+                // LuminaGram: chat-lock / private folder (LuminaChatLock.swift). As in the chat list, no section names a
+                // hidden chat. Display only, the community and its number of chats stay as they are.
+                if let luminaHiddenPeerIds = component.luminaHiddenPeerIds, luminaHiddenPeerIds.contains(peer.id.toInt64()) {
                     continue
                 }
                 var isJoined = false
@@ -1919,6 +1930,7 @@ private final class CommunityViewScreenComponent: Component {
         private var pendingRequestActions: [EnginePeer.Id: PendingCommunityViewRequestAction] = [:]
         private weak var currentRequestUndoOverlayController: UndoOverlayController?
         private var joinedPeerIds = Set<EnginePeer.Id>()
+        private var luminaHiddenPeerIds: Set<Int64>?
 
         private var isAddActionInProgress = false
         private var removingPeerId: EnginePeer.Id?
@@ -2280,15 +2292,20 @@ private final class CommunityViewScreenComponent: Component {
 
         private func ensureDataSignal(component: CommunityViewScreenComponent) {
             if self.dataDisposable == nil {
-                self.dataDisposable = (component.context.engine.data.subscribe(
-                    TelegramEngine.EngineData.Item.Peer.Peer(id: component.communityId),
-                    TelegramEngine.EngineData.Item.Peer.CachedData(id: component.communityId)
+                self.dataDisposable = (combineLatest(
+                    component.context.engine.data.subscribe(
+                        TelegramEngine.EngineData.Item.Peer.Peer(id: component.communityId),
+                        TelegramEngine.EngineData.Item.Peer.CachedData(id: component.communityId)
+                    ),
+                    LuminaChatLock.hiddenPeerIds(accountManager: component.context.sharedContext.accountManager)
                 )
-                |> deliverOnMainQueue).startStrict(next: { [weak self] peer, cachedData in
+                |> deliverOnMainQueue).startStrict(next: { [weak self] data, luminaHiddenPeerIds in
                     guard let self else {
                         return
                     }
 
+                    let (peer, cachedData) = data
+                    self.luminaHiddenPeerIds = luminaHiddenPeerIds
                     var transition: ComponentTransition = .spring(duration: 0.35)
                     if self.community == nil {
                         transition = .immediate
@@ -2478,6 +2495,7 @@ private final class CommunityViewScreenComponent: Component {
                 communityId: component.communityId,
                 folder: nil,
                 displaySearchFilters: false,
+                luminaHidesLockedChats: selectionOptions == nil,
                 hasDownloads: false,
                 initialFilter: .chats,
                 openPeer: { [weak self] peer, _, threadId, dismissSearch in
@@ -3125,6 +3143,8 @@ private final class CommunityViewScreenComponent: Component {
                 pendingRequestInFlightPeerId: nil,
                 pendingRequestInFlightApprove: nil,
                 joinedPeerIds: self.joinedPeerIds,
+                // Hidden chats are offered on purpose where a recipient is picked.
+                luminaHiddenPeerIds: component.selectionOptions == nil ? self.luminaHiddenPeerIds : nil,
                 selectionOptions: component.selectionOptions,
                 toggleCollapsed: { [weak self] value in
                     self?.toggleCollapsed(value)

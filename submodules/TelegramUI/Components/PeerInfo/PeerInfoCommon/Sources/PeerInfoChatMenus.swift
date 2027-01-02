@@ -5,6 +5,7 @@ import AppBundle
 import SwiftSignalKit
 import TelegramCore
 import TelegramPresentationData
+import TelegramUIPreferences
 import AccountContext
 import ContextUI
 import AvatarNode
@@ -46,7 +47,13 @@ public enum PeerInfoChatMenus {
                 navigationController?.popToRoot(animated: true)
             })))
             
+            // LuminaGram: chat-lock / private folder (LuminaChatLock.swift). The menu names no chat that is hidden right now.
+            let luminaHiddenPeerIds = LuminaChatLock.hiddenPeerIdsSnapshot()
+            
             for item in chatNavigationStack {
+                if let luminaHiddenPeerIds, luminaHiddenPeerIds.contains(item.peerId.toInt64()) {
+                    continue
+                }
                 guard let maybeItemPeer = peerMap[item.peerId], let itemPeer = maybeItemPeer else {
                     continue
                 }

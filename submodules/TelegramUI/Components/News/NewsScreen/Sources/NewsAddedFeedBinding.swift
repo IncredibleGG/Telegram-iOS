@@ -39,6 +39,8 @@ final class NewsAddedFeedBinding {
         return self.ads.placedAds
     }
     private(set) var state: AddedFeedContext.State?
+    /// LuminaGram: the posts of hidden channels `state` comes without (`luminaVisibleFeedState`).
+    private(set) var luminaLeftOutCount = 0
     private var messages: [EngineMessage.Id: EngineMessage] = [:]
     /// The loaded messages are the window's own (`newsWindowIsResolved`): a window first arrives with the previous one's.
     private var isWindowResolved = false
@@ -78,17 +80,19 @@ final class NewsAddedFeedBinding {
         self.feed = context.engine.feed.addedFeedContext(filterId: 0, requestsHeld: true)
         self.ads = NewsFeedAdsModel(engine: context.engine, feed: .added)
         let engine = context.engine
-        let state = self.feed.state
+        let state = luminaVisibleFeedState(self.feed.state, context: context)
         let ids = state
-        |> map { state -> [EngineMessage.Id] in
+        |> map { state, _ -> [EngineMessage.Id] in
             return state.entries.flatMap(\.messageIds)
         }
         self.stateDisposable = (combineLatest(state, newsFeedMessages(engine: engine, ids: ids))
-        |> deliverOnMainQueue).start(next: { [weak self] state, loaded in
+        |> deliverOnMainQueue).start(next: { [weak self] stateAndLeftOutCount, loaded in
             guard let self else {
                 return
             }
+            let (state, leftOutCount) = stateAndLeftOutCount
             self.state = state
+            self.luminaLeftOutCount = leftOutCount
             self.messages = loaded.messages
             self.isWindowResolved = newsWindowIsResolved(entries: state.entries, loadedIds: loaded.ids)
             if var pull = self.pullRefresh {

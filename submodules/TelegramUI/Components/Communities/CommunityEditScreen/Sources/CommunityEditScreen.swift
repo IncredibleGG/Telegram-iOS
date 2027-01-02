@@ -6,6 +6,7 @@ import AccountContext
 import TelegramCore
 import SwiftSignalKit
 import TelegramPresentationData
+import TelegramUIPreferences
 import ComponentFlow
 import ViewControllerComponent
 import MultilineTextComponent
@@ -688,6 +689,7 @@ private final class CommunityEditScreenComponent: Component {
         private var linkedPeers: [EnginePeer.Id: EnginePeer] = [:]
         private var linkedPeerCachedData: [EnginePeer.Id: EngineCachedPeerData] = [:]
         private var currentLinkedPeerIds: [EnginePeer.Id] = []
+        private var luminaHiddenPeerIds: Set<Int64>?
         private var draftLinkedPeers: [DraftLinkedPeer] = []
         private var createdCommunityId: EnginePeer.Id?
         private var createdCommunityTitle: String?
@@ -838,12 +840,14 @@ private final class CommunityEditScreenComponent: Component {
             component.context.account.viewTracker.forceUpdateCachedPeerData(peerId: communityId)
             self.dataDisposable = (combineLatest(
                 component.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.Peer(id: communityId)),
-                component.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.CachedData(id: communityId))
+                component.context.engine.data.subscribe(TelegramEngine.EngineData.Item.Peer.CachedData(id: communityId)),
+                LuminaChatLock.hiddenPeerIds(accountManager: component.context.sharedContext.accountManager)
             )
-            |> deliverOnMainQueue).startStrict(next: { [weak self] peer, cachedData in
+            |> deliverOnMainQueue).startStrict(next: { [weak self] peer, cachedData, luminaHiddenPeerIds in
                 guard let self else {
                     return
                 }
+                self.luminaHiddenPeerIds = luminaHiddenPeerIds
 
                 let community: TelegramCommunity?
                 if let peer {
@@ -2219,6 +2223,11 @@ private final class CommunityEditScreenComponent: Component {
                 let linkedPeers = self.cachedData?.linkedPeers ?? []
                 for linkedPeer in linkedPeers {
                     guard let peer = self.linkedPeers[linkedPeer.peerId] else {
+                        continue
+                    }
+                    // LuminaGram: chat-lock / private folder (LuminaChatLock.swift). No hidden chat, as on the
+                    // community's page this one is opened from.
+                    if let luminaHiddenPeerIds = self.luminaHiddenPeerIds, luminaHiddenPeerIds.contains(linkedPeer.peerId.toInt64()) {
                         continue
                     }
                     chatItems.append(self.chatItem(

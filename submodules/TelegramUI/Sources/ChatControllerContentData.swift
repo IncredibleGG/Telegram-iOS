@@ -1165,14 +1165,19 @@ extension ChatControllerImpl {
                         } else if isRegularChat, strongSelf.nextChannelToReadDisposable == nil {
                             //TODO:loc optimize
                             let accountPeerId = context.account.peerId
-                            strongSelf.nextChannelToReadDisposable = (combineLatest(queue: .mainQueue(),
-                                context.engine.peers.getNextUnreadChannel(peerId: channel.id, chatListFilterId: currentChatListFilter, getFilterPredicate: { data in
-                                    return chatListFilterPredicate(filter: data, accountPeerId: accountPeerId)
-                                }),
-                                ApplicationSpecificNotice.getNextChatSuggestionTip(accountManager: context.sharedContext.accountManager)
-                            )
-                            |> then(.complete() |> delay(1.0, queue: .mainQueue()))
-                            |> restart).startStrict(next: { [weak strongSelf] nextPeer, nextChatSuggestionTip in
+                            // LuminaGram: chat-lock / private folder (LuminaChatLock.swift). Never offers a hidden channel, and
+                            // asks again when a chat is locked or shown.
+                            strongSelf.nextChannelToReadDisposable = (LuminaChatLock.hiddenPeerIds(accountManager: context.sharedContext.accountManager)
+                            |> mapToSignal { luminaHiddenPeerIds in
+                                return combineLatest(queue: .mainQueue(),
+                                    context.engine.peers.getNextUnreadChannel(peerId: channel.id, chatListFilterId: currentChatListFilter, getFilterPredicate: { data in
+                                        return chatListFilterPredicate(filter: data, accountPeerId: accountPeerId)
+                                    }, luminaHiddenPeerIds: luminaHiddenPeerIds),
+                                    ApplicationSpecificNotice.getNextChatSuggestionTip(accountManager: context.sharedContext.accountManager)
+                                )
+                                |> then(.complete() |> delay(1.0, queue: .mainQueue()))
+                                |> restart
+                            }).startStrict(next: { [weak strongSelf] nextPeer, nextChatSuggestionTip in
                                 guard let strongSelf else {
                                     return
                                 }

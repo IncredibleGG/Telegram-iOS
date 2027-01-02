@@ -6,6 +6,7 @@ import SwiftSignalKit
 import AccountContext
 import TelegramCore
 import TelegramPresentationData
+import TelegramUIPreferences
 import SearchUI
 import ComponentFlow
 import CoreList
@@ -103,7 +104,8 @@ final class NewsSearchContentNode: SearchDisplayControllerContentNode {
     }
 
     override func searchTextUpdated(text: String) {
-        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // LuminaGram: chat-lock / private folder. The secret code is never sent as a search (LuminaChatLock.swift).
+        let query = LuminaChatLock.isSecretCode(text) ? "" : text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard query != self.query else {
             return
         }
@@ -122,6 +124,7 @@ final class NewsSearchContentNode: SearchDisplayControllerContentNode {
         }
         self.isSearchingPromise.set(true)
         let engine = self.context.engine
+        let accountManager = self.context.sharedContext.accountManager
         // The delay comes before the request, so a query replaced while typing is never sent.
         let signal: Signal<Results, NoError> = (Signal<[EngineFeedEntry]?, NoError>.complete()
         |> delay(newsSearchDelay, queue: .mainQueue())
@@ -134,9 +137,10 @@ final class NewsSearchContentNode: SearchDisplayControllerContentNode {
                 return .single(.posts(entries: [], messages: [:]))
             }
             // Kept live, so a post edited or deleted meanwhile updates its row.
-            return newsFeedMessages(engine: engine, ids: .single(entries.flatMap(\.messageIds)))
-            |> map { loaded -> Results in
-                return .posts(entries: entries, messages: loaded.messages)
+            // LuminaGram: without the posts of hidden channels, as the feeds (`luminaVisibleFeedState`).
+            return combineLatest(newsFeedMessages(engine: engine, ids: .single(entries.flatMap(\.messageIds))), LuminaChatLock.hiddenPeerIds(accountManager: accountManager))
+            |> map { loaded, hiddenPeerIds -> Results in
+                return .posts(entries: luminaVisibleFeedEntries(entries, hiddenPeerIds: hiddenPeerIds), messages: loaded.messages)
             }
         }
         self.searchDisposable.set((signal

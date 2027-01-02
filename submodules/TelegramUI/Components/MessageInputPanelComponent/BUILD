@@ -20,6 +20,7 @@ swift_library(
         "//submodules/TelegramUI/Components/LottieComponent",
         "//submodules/AccountContext",
         "//submodules/TelegramPresentationData",
+        "//submodules/TelegramUIPreferences",
         "//submodules/ManagedAnimationNode",
         "//submodules/SSignalKit/SwiftSignalKit",
         "//submodules/Components/HierarchyTrackingLayer",

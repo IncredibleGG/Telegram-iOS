@@ -150,6 +150,9 @@ private func updatedContextQueryResultStateForQuery(context: AccountContext, pee
             }
             
             let inlineBots: Signal<[(EnginePeer, Double)], NoError> = types.contains(.contextBots) ? context.engine.peers.recentlyUsedInlineBots() : .single([])
+            // LuminaGram: chat-lock / private folder (LuminaChatLock.swift). A bot whose chat is hidden is not suggested for
+            // having been used before; as a member of this chat it still is.
+            let luminaHiddenPeerIds = LuminaChatLock.hiddenPeerIdsSnapshot()
             let strings = context.sharedContext.currentPresentationData.with({ $0 }).strings
         
             let participants: Signal<(ChatPresentationInputQueryResult?) -> ChatPresentationInputQueryResult?, ChatContextQueryError>
@@ -161,6 +164,9 @@ private func updatedContextQueryResultStateForQuery(context: AccountContext, pee
                 |> map { inlineBots, peers -> (ChatPresentationInputQueryResult?) -> ChatPresentationInputQueryResult? in
                     let filteredInlineBots = inlineBots.sorted(by: { $0.1 > $1.1 }).filter { peer, rating in
                         if rating < 0.14 {
+                            return false
+                        }
+                        if let luminaHiddenPeerIds, luminaHiddenPeerIds.contains(peer.id.toInt64()) {
                             return false
                         }
                         if peer.indexName.matchesByTokens(normalizedQuery) {

@@ -12,6 +12,8 @@ final class NewsForYouFeedBinding {
     private let context: AccountContext
     let feed: ForYouFeedContext
     private(set) var state: ForYouFeedContext.State?
+    /// LuminaGram: the posts of hidden channels `state` comes without (`luminaVisibleFeedState`).
+    private(set) var luminaLeftOutCount = 0
     private var messages: [EngineMessage.Id: EngineMessage] = [:]
     private var interests: EngineInterestCategories?
     /// For you's sponsored posts (`feed.getSponsoredMessages` with `for_you`), placed among the posts.
@@ -64,16 +66,17 @@ final class NewsForYouFeedBinding {
         self.feed = context.engine.feed.forYouFeedContext(requestsHeld: true)
         self.ads = NewsFeedAdsModel(engine: context.engine, feed: .forYou)
         let engine = context.engine
-        let state = self.feed.state
+        let state = luminaVisibleFeedState(self.feed.state, context: context)
         let ids = state
-        |> map { state -> [EngineMessage.Id] in
+        |> map { state, _ -> [EngineMessage.Id] in
             return newsForYouMessageIds(state.items)
         }
         self.stateDisposable = (combineLatest(state, newsFeedMessages(engine: engine, ids: ids))
-        |> deliverOnMainQueue).start(next: { [weak self] state, loaded in
+        |> deliverOnMainQueue).start(next: { [weak self] stateAndLeftOutCount, loaded in
             guard let self else {
                 return
             }
+            let (state, leftOutCount) = stateAndLeftOutCount
             // A new batch first arrives with the previous items' messages: wait for its own, so its posts and its
             // interests block appear together.
             guard newsForYouIsResolved(items: state.items, loadedIds: loaded.ids) else {
@@ -81,6 +84,7 @@ final class NewsForYouFeedBinding {
             }
             let _ = self.reload.observe(isLoading: state.isRefreshing)
             self.state = state
+            self.luminaLeftOutCount = leftOutCount
             self.messages = loaded.messages
             if var pull = self.pullRefresh {
                 if state.isRefreshing {

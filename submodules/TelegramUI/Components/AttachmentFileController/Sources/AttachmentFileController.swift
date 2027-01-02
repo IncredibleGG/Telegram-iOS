@@ -557,6 +557,20 @@ public enum AttachmentFileControllerSource: Equatable {
     case richText
 }
 
+// LuminaGram: chat-lock / private folder (LuminaChatLock.swift). The files and the music of other chats that are offered
+// here, without those of chats that are hidden right now.
+func luminaVisibleMessages(context: AccountContext, location: SearchMessagesLocation, query: String) -> Signal<[EngineRawMessage], NoError> {
+    return LuminaChatLock.hiddenPeerIds(accountManager: context.sharedContext.accountManager)
+    |> mapToSignal { hiddenPeerIds -> Signal<[EngineRawMessage], NoError> in
+        return luminaSearchMessages(state: nil, hiddenPeerIds: hiddenPeerIds, knownMessages: [], loadPage: { state in
+            return context.engine.messages.searchMessages(location: location, query: query, state: state)
+        })
+        |> map { result, _ -> [EngineRawMessage] in
+            return luminaVisibleResult(result, hiddenPeerIds: hiddenPeerIds).messages
+        }
+    }
+}
+
 public func makeAttachmentFileControllerImpl(
     context: AccountContext,
     updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil,
@@ -746,20 +760,16 @@ public func makeAttachmentFileControllerImpl(
     case .recent:
         recentDocuments = .single(nil)
         |> then(
-            context.engine.messages.searchMessages(location: .sentMedia(tags: [.file]), query: "", state: nil)
-            |> map { result -> [EngineRawMessage]? in
-                return result.0.messages
-            }
+            luminaVisibleMessages(context: context, location: .sentMedia(tags: [.file]), query: "")
+            |> map(Optional.init)
         )
         savedMusicContext = nil
         savedMusic = .single(nil)
     case .audio:
         recentDocuments = .single(nil)
         |> then(
-            context.engine.messages.searchMessages(location: .general(scope: .everywhere, groupId: nil, tags: [.music], minDate: nil, maxDate: nil, folderId: nil, communityId: nil), query: "", state: nil)
-            |> map { result -> [EngineRawMessage]? in
-                return result.0.messages
-            }
+            luminaVisibleMessages(context: context, location: .general(scope: .everywhere, groupId: nil, tags: [.music], minDate: nil, maxDate: nil, folderId: nil, communityId: nil), query: "")
+            |> map(Optional.init)
         )
         savedMusicContext = ProfileSavedMusicContext(account: context.account, peerId: context.account.peerId)
         savedMusic = .single(nil)

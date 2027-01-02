@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import SwiftSignalKit
 import TelegramCore
+import TelegramUIPreferences
 import AccountContext
 
 final class HashtagSearchGlobalChatContents: ChatCustomContentsProtocol {
@@ -19,6 +20,16 @@ final class HashtagSearchGlobalChatContents: ChatCustomContentsProtocol {
         private let publicPosts: Bool
         private var currentSearchState: SearchMessagesState?
         
+        // LuminaGram: chat-lock / private folder (LuminaChatLock.swift). What is found in a chat that is hidden right now
+        // is left out of what is shown, not of sourceHistoryView: the next page is counted from all that was found.
+        fileprivate var luminaHiddenPeerIds: Set<Int64>? {
+            didSet {
+                if self.luminaHiddenPeerIds != oldValue {
+                    self.updateHistoryViewRequest(reload: true)
+                }
+            }
+        }
+        
         private(set) var mergedHistoryView: EngineRawMessageHistoryView?
         private var sourceHistoryView: EngineRawMessageHistoryView?
 
@@ -30,11 +41,12 @@ final class HashtagSearchGlobalChatContents: ChatCustomContentsProtocol {
         
         let isSearchingPromise = ValuePromise<Bool>(true)
         
-        init(queue: Queue, context: AccountContext, query: String, publicPosts: Bool) {
+        init(queue: Queue, context: AccountContext, query: String, publicPosts: Bool, luminaHiddenPeerIds: Set<Int64>?) {
             self.queue = queue
             self.context = context
             self.query = query
             self.publicPosts = publicPosts
+            self.luminaHiddenPeerIds = luminaHiddenPeerIds
             
             self.updateHistoryViewRequest(reload: false)
         }
@@ -43,18 +55,26 @@ final class HashtagSearchGlobalChatContents: ChatCustomContentsProtocol {
             self.historyViewDisposable?.dispose()
         }
         
+        private func search(state: SearchMessagesState?, knownMessages: [EngineMessage]) -> Signal<(SearchMessagesResult, SearchMessagesState), NoError> {
+            let engine = self.context.engine
+            let query = self.query
+            let publicPosts = self.publicPosts
+            return luminaSearchMessages(state: state, hiddenPeerIds: self.luminaHiddenPeerIds, knownMessages: knownMessages, loadPage: { state in
+                if publicPosts {
+                    return engine.messages.searchHashtagPosts(hashtag: query, state: state)
+                } else {
+                    return engine.messages.searchMessages(location: .general(scope: .everywhere, groupId: nil, tags: nil, minDate: nil, maxDate: nil, folderId: nil, communityId: nil), query: query, state: state)
+                }
+            })
+        }
+        
         private func updateHistoryViewRequest(reload: Bool) {
             guard self.historyViewDisposable == nil || reload else {
                 return
             }
             self.historyViewDisposable?.dispose()
             
-            let search: Signal<(SearchMessagesResult, SearchMessagesState), NoError>
-            if self.publicPosts {
-                search = self.context.engine.messages.searchHashtagPosts(hashtag: self.query, state: nil)
-            } else {
-                search = self.context.engine.messages.searchMessages(location: .general(scope: .everywhere, groupId: nil, tags: nil, minDate: nil, maxDate: nil, folderId: nil, communityId: nil), query: self.query, state: nil)
-            }
+            let search = self.search(state: nil, knownMessages: [])
             
             self.isSearchingPromise.set(true)
             self.historyViewDisposable = (search
@@ -69,10 +89,11 @@ final class HashtagSearchGlobalChatContents: ChatCustomContentsProtocol {
                 self.sourceHistoryView = historyView
                 self.updateHistoryView(updateType: updateType)
                                 
+                let visibleResult = luminaVisibleResult(result.0, hiddenPeerIds: self.luminaHiddenPeerIds)
                 Queue.mainQueue().async {
                     self.currentSearchState = result.1
                     
-                    self.hashtagSearchResultsUpdate(result)
+                    self.hashtagSearchResultsUpdate((visibleResult, result.1))
                 }
                 
                 self.historyViewDisposable?.dispose()
@@ -83,7 +104,7 @@ final class HashtagSearchGlobalChatContents: ChatCustomContentsProtocol {
         }
         
         private func updateHistoryView(updateType: EngineViewUpdateType) {
-            var entries = self.sourceHistoryView?.entries ?? []
+            var entries = (self.sourceHistoryView?.entries ?? []).filter { !luminaIsHidden(EngineMessage($0.message), hiddenPeerIds: self.luminaHiddenPeerIds) }
             entries.sort(by: { $0.message.index < $1.message.index })
 
             let mergedHistoryView = EngineRawMessageHistoryView(tag: nil, namespaces: .just(Set([Namespaces.Message.Cloud])), entries: entries, holeEarlier: self.sourceHistoryView?.holeEarlier ?? false, holeLater: false, isLoading: false)
@@ -97,12 +118,7 @@ final class HashtagSearchGlobalChatContents: ChatCustomContentsProtocol {
                 return
             }
             
-            let search: Signal<(SearchMessagesResult, SearchMessagesState), NoError>
-            if self.publicPosts {
-                search = self.context.engine.messages.searchHashtagPosts(hashtag: self.query, state: self.currentSearchState)
-            } else {
-                search = self.context.engine.messages.searchMessages(location: .general(scope: .everywhere, groupId: nil, tags: nil, minDate: nil, maxDate: nil, folderId: nil, communityId: nil), query: self.query, state: currentSearchState)
-            }
+            let search = self.search(state: currentSearchState, knownMessages: sourceHistoryView.entries.map { EngineMessage($0.message) })
             
             self.historyViewDisposable?.dispose()
             self.historyViewDisposable = (search
@@ -118,10 +134,11 @@ final class HashtagSearchGlobalChatContents: ChatCustomContentsProtocol {
                                                      
                 self.updateHistoryView(updateType: updateType)
                 
+                let visibleResult = luminaVisibleResult(result.0, hiddenPeerIds: self.luminaHiddenPeerIds)
                 Queue.mainQueue().async {
                     self.currentSearchState = result.1
                     
-                    self.hashtagSearchResultsUpdate(result)
+                    self.hashtagSearchResultsUpdate((visibleResult, result.1))
                 }
                 
                 self.historyViewDisposable?.dispose()
@@ -163,15 +180,27 @@ final class HashtagSearchGlobalChatContents: ChatCustomContentsProtocol {
     
     private let queue: Queue
     private let impl: QueueLocalObject<Impl>
+    private var luminaHiddenPeerIdsDisposable: Disposable?
     
     init(context: AccountContext, query: String, publicPosts: Bool) {
         self.kind = .hashTagSearch(publicPosts: publicPosts)
         
         let queue = Queue()
         self.queue = queue
+        let luminaHiddenPeerIds = LuminaChatLock.hiddenPeerIdsSnapshot()
         self.impl = QueueLocalObject(queue: queue, generate: {
-            return Impl(queue: queue, context: context, query: query, publicPosts: publicPosts)
+            return Impl(queue: queue, context: context, query: query, publicPosts: publicPosts, luminaHiddenPeerIds: luminaHiddenPeerIds)
         })
+        
+        self.luminaHiddenPeerIdsDisposable = LuminaChatLock.hiddenPeerIds(accountManager: context.sharedContext.accountManager).startStrict(next: { [weak self] hiddenPeerIds in
+            self?.impl.with { impl in
+                impl.luminaHiddenPeerIds = hiddenPeerIds
+            }
+        })
+    }
+    
+    deinit {
+        self.luminaHiddenPeerIdsDisposable?.dispose()
     }
     
     func enqueueMessages(messages: [EnqueueMessage]) {

@@ -27,6 +27,7 @@ swift_library(
         "//submodules/TelegramCore",
         "//submodules/TelegramPresentationData",
         "//submodules/TelegramStringFormatting",
+        "//submodules/TelegramUIPreferences",
         "//submodules/UndoUI",
     ],
     visibility = [

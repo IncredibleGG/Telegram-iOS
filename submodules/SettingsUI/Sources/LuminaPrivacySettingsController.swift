@@ -133,7 +133,16 @@ private enum LuminaPrivacySettingsEntry: ItemListNodeEntry {
     }
 }
 
-private func luminaPrivacySettingsControllerEntries(settings: LuminaSettings) -> [LuminaPrivacySettingsEntry] {
+// The stored code. While the phone is locked it cannot be read, and the page may be rebuilt just then (the theme
+// changes, say): it goes on showing the code it showed before, not an empty field that looks like "not set".
+private func chatLockCodeToShow(previous: String) -> String {
+    if case .unavailable = LuminaKeychain.getData(LuminaKeychainKey.chatLockCode) {
+        return previous
+    }
+    return LuminaKeychain.get(LuminaKeychainKey.chatLockCode) ?? ""
+}
+
+private func luminaPrivacySettingsControllerEntries(settings: LuminaSettings, chatLockCode: String) -> [LuminaPrivacySettingsEntry] {
     return [
         .disguiseHeader,
         .hideOwnPhone(settings.hideOwnPhone),
@@ -141,7 +150,7 @@ private func luminaPrivacySettingsControllerEntries(settings: LuminaSettings) ->
         .showRegistrationDate(settings.showRegistrationDate),
         .disguiseFooter,
         .chatLockHeader,
-        .chatLockCode(LuminaKeychain.get(LuminaKeychainKey.chatLockCode) ?? ""),
+        .chatLockCode(chatLockCode),
         .chatLockFooter,
         .messageWidgetsHeader,
         .disableMessageWidgets(settings.disableMessageWidgets),
@@ -184,6 +193,7 @@ public func luminaPrivacySettingsController(context: AccountContext) -> ViewCont
         }
     )
 
+    var chatLockCode = ""
     let signal = combineLatest(queue: .mainQueue(),
         context.sharedContext.presentationData,
         context.sharedContext.accountManager.sharedData(keys: Set([ApplicationSpecificSharedDataKeys.luminaSettings]))
@@ -191,9 +201,10 @@ public func luminaPrivacySettingsController(context: AccountContext) -> ViewCont
     |> deliverOnMainQueue
     |> map { presentationData, sharedData -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.luminaSettings]?.get(LuminaSettings.self) ?? LuminaSettings.defaultSettings
+        chatLockCode = chatLockCodeToShow(previous: chatLockCode)
 
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(LuminaL10n.tr("Privacy")), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: luminaPrivacySettingsControllerEntries(settings: settings), style: .blocks, animateChanges: true)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: luminaPrivacySettingsControllerEntries(settings: settings, chatLockCode: chatLockCode), style: .blocks, animateChanges: true)
 
         return (controllerState, (listState, arguments))
     }

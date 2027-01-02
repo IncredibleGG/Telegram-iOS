@@ -1056,11 +1056,16 @@ public extension TelegramEngine {
             return _internal_suggestBirthday(account: self.account, peerId: peerId, birthday: birthday)
         }
 
-        public func getNextUnreadChannel(peerId: PeerId, chatListFilterId: Int32?, getFilterPredicate: @escaping (ChatListFilterData) -> ChatListFilterPredicate) -> Signal<(peer: EnginePeer, unreadCount: Int, location: NextUnreadChannelLocation)?, NoError> {
+        // LuminaGram: chat-lock / private folder. A hidden channel is passed over here, inside the search, because the search
+        // stops at the first match and would otherwise say that there is no next channel. nil = nothing is hidden.
+        public func getNextUnreadChannel(peerId: PeerId, chatListFilterId: Int32?, getFilterPredicate: @escaping (ChatListFilterData) -> ChatListFilterPredicate, luminaHiddenPeerIds: Set<Int64>? = nil) -> Signal<(peer: EnginePeer, unreadCount: Int, location: NextUnreadChannelLocation)?, NoError> {
             let startTime = CFAbsoluteTimeGetCurrent()
             return self.account.postbox.transaction { transaction -> (peer: EnginePeer, unreadCount: Int, location: NextUnreadChannelLocation)? in
                 func getForFilter(predicate: ChatListFilterPredicate?, isArchived: Bool) -> (peer: EnginePeer, unreadCount: Int)? {
                     let additionalFilter: (Peer) -> Bool = { peer in
+                        if let luminaHiddenPeerIds, luminaHiddenPeerIds.contains(peer.id.toInt64()) {
+                            return false
+                        }
                         if let channel = peer as? TelegramChannel, case .broadcast = channel.info {
                             return true
                         } else {

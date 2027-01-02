@@ -1603,7 +1603,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
         self.forYouList.setShowsSkeleton(forYouRows.isLoading, theme: environment.presentationData.theme, rowLayout: environment.skeletonRowLayout)
         self.forYouHasPosts = forYouRows.hasPosts
         self.forYouList.update(size: layout.size, insets: self.listInsets, items: forYouRows.items, scrollTo: nil, anchorMode: anchorMode, animatesInsertions: animatesInsertions, transition: transition)
-        self.recheckForYouEdgeIfGrown(count: forYouRows.items.count)
+        self.recheckForYouEdgeIfGrown(count: forYouRows.items.count + luminaLeftOutRowCount(self.forYou.luminaLeftOutCount))
         self.trackForYouNewPosts()
         self.updateForYouPill(transition: .immediate)
         // A pass that places an ad on screen fires no scroll callback: the ad is seen (and keeps its post) now, before
@@ -1680,7 +1680,7 @@ final class NewsScreenNode: ASDisplayNode, ASGestureRecognizerDelegate {
             self.appliedAddedJump = nil
         }
 
-        self.recheckAddedEdgesIfGrown(count: self.addedRows.items.count)
+        self.recheckAddedEdgesIfGrown(count: self.addedRows.items.count + luminaLeftOutRowCount(self.added.luminaLeftOutCount))
         self.updatePill(transition: .immediate)
         self.trackAddedReading()
         // As For you's: an ad a pass places on screen is seen now, before a live post could move it.

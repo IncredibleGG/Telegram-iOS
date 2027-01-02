@@ -56,7 +56,7 @@ private func filteredCommunityChatListItems(_ items: [EngineChatList.Item]) -> [
     }
 }
 
-private func chatListNodeViewUpdateWithCommunitySummaries(account: Account, update: ChatListNodeViewUpdate) -> Signal<ChatListNodeViewUpdate, NoError> {
+private func chatListNodeViewUpdateWithCommunitySummaries(account: Account, update: ChatListNodeViewUpdate, luminaHiddenPeerIds: Signal<Set<Int64>?, NoError>) -> Signal<ChatListNodeViewUpdate, NoError> {
     let baseItems = filteredCommunityChatListItems(update.list.items)
     let baseList = EngineChatList(
         items: baseItems,
@@ -76,7 +76,7 @@ private func chatListNodeViewUpdateWithCommunitySummaries(account: Account, upda
     }
 
     var isFirstSummary = true
-    return communityChatListItemSummaries(postbox: account.postbox, communityIds: communityIds)
+    return communityChatListItemSummaries(postbox: account.postbox, communityIds: communityIds, luminaHiddenPeerIds: luminaHiddenPeerIds)
     |> map { summaries -> ChatListNodeViewUpdate in
         let updatedType: ViewUpdateType
         let updatedScrollPosition: ChatListNodeViewScrollPosition?
@@ -222,7 +222,10 @@ func chatListUnreadOnlyFilterPredicate(base: ChatListFilterPredicate?) -> ChatLi
     })
 }
 
-public func chatListViewForLocation(chatListLocation: ChatListControllerLocation, location: ChatListNodeLocation, account: Account, shouldLoadCanMessagePeer: Bool, unreadOnly: Bool = false, navigationCount: Int = 80) -> Signal<ChatListNodeViewUpdate, NoError> {
+/// `luminaHiddenPeerIds`: LuminaGram's hidden chats (LuminaChatLock.swift), for the rows that stand for other chats: a
+/// community's row names the chat its last message is from. The hidden chats' own rows are in the list all the same,
+/// chatListNodeEntriesForView leaves them out.
+public func chatListViewForLocation(chatListLocation: ChatListControllerLocation, location: ChatListNodeLocation, account: Account, shouldLoadCanMessagePeer: Bool, unreadOnly: Bool = false, navigationCount: Int = 80, luminaHiddenPeerIds: Signal<Set<Int64>?, NoError> = .single(nil)) -> Signal<ChatListNodeViewUpdate, NoError> {
     let accountPeerId = account.peerId
 
     switch chatListLocation {
@@ -246,7 +249,7 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
                 return ChatListNodeViewUpdate(list: EngineChatList(view, accountPeerId: accountPeerId), type: updateType, scrollPosition: nil)
             }
             |> mapToSignal { update -> Signal<ChatListNodeViewUpdate, NoError> in
-                return chatListNodeViewUpdateWithCommunitySummaries(account: account, update: update)
+                return chatListNodeViewUpdateWithCommunitySummaries(account: account, update: update, luminaHiddenPeerIds: luminaHiddenPeerIds)
             }
         case let .navigation(index, _):
             guard case let .chatList(index) = index else {
@@ -265,7 +268,7 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
                 return ChatListNodeViewUpdate(list: EngineChatList(view, accountPeerId: accountPeerId), type: genericType, scrollPosition: nil)
             }
             |> mapToSignal { update -> Signal<ChatListNodeViewUpdate, NoError> in
-                return chatListNodeViewUpdateWithCommunitySummaries(account: account, update: update)
+                return chatListNodeViewUpdateWithCommunitySummaries(account: account, update: update, luminaHiddenPeerIds: luminaHiddenPeerIds)
             }
         case let .scroll(index, sourceIndex, scrollPosition, animated, _):
             guard case let .chatList(index) = index else {
@@ -288,7 +291,7 @@ public func chatListViewForLocation(chatListLocation: ChatListControllerLocation
                 return ChatListNodeViewUpdate(list: EngineChatList(view, accountPeerId: accountPeerId), type: genericType, scrollPosition: scrollPosition)
             }
             |> mapToSignal { update -> Signal<ChatListNodeViewUpdate, NoError> in
-                return chatListNodeViewUpdateWithCommunitySummaries(account: account, update: update)
+                return chatListNodeViewUpdateWithCommunitySummaries(account: account, update: update, luminaHiddenPeerIds: luminaHiddenPeerIds)
             }
         }
     case let .forum(peerId):

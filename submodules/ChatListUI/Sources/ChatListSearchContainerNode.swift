@@ -188,7 +188,7 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
     private var recentAppsDisposable: Disposable?
     private var refreshedGlobalPostSearchStateDisposable: Disposable?
     
-    public init(context: AccountContext, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, filter: ChatListNodePeersFilter, requestPeerType: [ReplyMarkupButtonRequestPeerType]?, excludedPeerIds: Set<EnginePeer.Id> = [], location: ChatListControllerLocation, communityId: EnginePeer.Id? = nil, folder: (Int32, String)?, displaySearchFilters: Bool, initialTopicIconFileId: Int64? = nil, forumPeer: EnginePeer? = nil, hasDownloads: Bool, initialFilter: ChatListSearchFilter = .chats, openPeer originalOpenPeer: @escaping (EnginePeer, EnginePeer?, Int64?, Bool) -> Void, openDisabledPeer: @escaping (EnginePeer, Int64?, ChatListDisabledPeerReason) -> Void, openRecentPeerOptions: @escaping (EnginePeer) -> Void, openMessage originalOpenMessage: @escaping (EnginePeer, Int64?, EngineMessage.Id, Bool) -> Void, addContact: ((String) -> Void)?, peerContextAction: ((EnginePeer, ChatListSearchContextActionSource, ASDisplayNode, ContextGesture?, CGPoint?) -> Void)?, present: @escaping (ViewController, Any?) -> Void, presentInGlobalOverlay: @escaping (ViewController, Any?) -> Void, navigationController: NavigationController?, parentController: @escaping () -> ViewController?) {
+    public init(context: AccountContext, animationCache: AnimationCache, animationRenderer: MultiAnimationRenderer, updatedPresentationData: (initial: PresentationData, signal: Signal<PresentationData, NoError>)? = nil, filter: ChatListNodePeersFilter, requestPeerType: [ReplyMarkupButtonRequestPeerType]?, excludedPeerIds: Set<EnginePeer.Id> = [], location: ChatListControllerLocation, communityId: EnginePeer.Id? = nil, folder: (Int32, String)?, displaySearchFilters: Bool, luminaHidesLockedChats: Bool? = nil, initialTopicIconFileId: Int64? = nil, forumPeer: EnginePeer? = nil, hasDownloads: Bool, initialFilter: ChatListSearchFilter = .chats, openPeer originalOpenPeer: @escaping (EnginePeer, EnginePeer?, Int64?, Bool) -> Void, openDisabledPeer: @escaping (EnginePeer, Int64?, ChatListDisabledPeerReason) -> Void, openRecentPeerOptions: @escaping (EnginePeer) -> Void, openMessage originalOpenMessage: @escaping (EnginePeer, Int64?, EngineMessage.Id, Bool) -> Void, addContact: ((String) -> Void)?, peerContextAction: ((EnginePeer, ChatListSearchContextActionSource, ASDisplayNode, ContextGesture?, CGPoint?) -> Void)?, present: @escaping (ViewController, Any?) -> Void, presentInGlobalOverlay: @escaping (ViewController, Any?) -> Void, navigationController: NavigationController?, parentController: @escaping () -> ViewController?) {
         var initialFilter = initialFilter
         if case .chats = initialFilter, case .forum = location {
             initialFilter = .topics
@@ -223,9 +223,10 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         // LuminaGram: chat-lock / private folder. Locked chats stay out of everything this screen
         // finds or suggests until the secret code is typed (LuminaChatLock.swift). Only for the
         // search of the chat list itself: displaySearchFilters is false where a recipient is picked,
-        // and hidden chats are offered there on purpose.
+        // and hidden chats are offered there on purpose. luminaHidesLockedChats says it for a search
+        // without filters that picks nobody (a community's page).
         let luminaHiddenPeerIds = Promise<Set<Int64>?>(nil)
-        if displaySearchFilters {
+        if luminaHidesLockedChats ?? displaySearchFilters {
             luminaHiddenPeerIds.set(LuminaChatLock.hiddenPeerIds(accountManager: context.sharedContext.accountManager)
             |> map { hiddenPeerIds -> Set<Int64>? in
                 // Searching inside an opened forum finds its topics and messages as before.
@@ -759,20 +760,26 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         // for everyone who has never locked a chat - see LuminaChatLock.maybeReveal(fromQuery:).
         // Mirrors desktop's Widget::applySearchUpdate() / Android's tryRevealFromSearch exactly.
         LuminaSettingsCache.ensureSubscribed(accountManager: self.context.sharedContext.accountManager)
-        if LuminaChatLock.maybeReveal(fromQuery: text) {
+        let isSecretCode = LuminaChatLock.isSecretCode(text)
+        if isSecretCode && LuminaChatLock.maybeReveal(fromQuery: text) {
             self.searchTextUpdated(text: "")
             return
         }
-        let searchQuery: String? = !text.isEmpty ? text : nil
+        // With nothing (left) to reveal the code is no search either: every tab gets the query of an
+        // empty field. The field itself keeps the text, a longer one that begins with the code can
+        // still be typed on and is searched for as usual.
+        let searchText = isSecretCode ? "" : text
+        let searchQuery: String? = !searchText.isEmpty ? searchText : nil
 
-        if !text.hasPrefix("#") && self.paneContainerNode.currentPaneKey == .publicPosts {
+        if !searchText.hasPrefix("#") && self.paneContainerNode.currentPaneKey == .publicPosts {
             self.paneContainerNode.requestSelectPane(.chats)
         }
         
         self.searchQuery.set(.single(searchQuery))
-        self.searchQueryValue = searchQuery
+        // What updateSearchOptions puts back into the field, so the code stays in it here.
+        self.searchQueryValue = !text.isEmpty ? text : nil
         
-        self.suggestedDates.set(.single(suggestDates(for: text, strings: self.presentationData.strings, dateTimeFormat: self.presentationData.dateTimeFormat)))
+        self.suggestedDates.set(.single(suggestDates(for: searchText, strings: self.presentationData.strings, dateTimeFormat: self.presentationData.dateTimeFormat)))
     }
     
     private func currentPaneUpdated(_ key: ChatListSearchPaneKey, transitionFraction: CGFloat = 0.0, transition: ContainedViewLayoutTransition) {
