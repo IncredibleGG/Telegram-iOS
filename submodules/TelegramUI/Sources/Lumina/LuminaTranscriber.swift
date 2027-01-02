@@ -117,6 +117,7 @@ final class LuminaTranscriber {
     private var isDictationActive = false
     private var dictationDisposable: Disposable?
     private var settingsDisposable: Disposable?
+    private var accountsDisposable: Disposable?
     private var observers: [NSObjectProtocol] = []
 
     /// The model the user is being asked about, and the question itself.
@@ -193,6 +194,12 @@ final class LuminaTranscriber {
     // MARK: - Before its turn
 
     private func start(_ job: Job) {
+        if self.accountsDisposable == nil {
+            self.accountsDisposable = (job.context.sharedContext.activeAccountContexts
+            |> deliverOnMainQueue).startStrict(next: { [weak self] _, accounts, _ in
+                self?.accountsChanged(Set(accounts.map { $0.1.account.peerId }))
+            })
+        }
         self.jobs[job.key] = job
         self.setStage(job, .fetching)
         guard job.duration <= LuminaSpeechRecognizer.maximumSeconds else {
@@ -676,6 +683,13 @@ final class LuminaTranscriber {
                 self.end(job)
             }
         }
+    }
+
+    /// A job holds its account: without this, one of an account that was logged out would go on downloading and writing,
+    /// and have its text translated.
+    private func accountsChanged(_ peerIds: Set<EnginePeer.Id>) {
+        self.end(self.jobs.values.filter { !peerIds.contains($0.key.accountPeerId) })
+        self.triedAutomatically = self.triedAutomatically.filter { peerIds.contains($0.key.accountPeerId) }
     }
 
     /// Before they are done, and without a word. An automatic one may have another go later.
