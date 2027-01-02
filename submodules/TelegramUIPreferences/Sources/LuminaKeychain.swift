@@ -85,6 +85,7 @@ public enum LuminaKeychain {
         }
         let hadSecretCode = LuminaChatLock.hasSecretCode()
         let result = body()
+        LuminaChatLock.foundNoSecretCode = false
         if LuminaChatLock.hasSecretCode() != hadSecretCode {
             LuminaChatLock.secretCodeSetOrCleared()
         }

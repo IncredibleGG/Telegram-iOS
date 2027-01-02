@@ -41,6 +41,9 @@ public enum LuminaChatLock {
     private static let changesPipe = ValuePipe<Void>()
     private static var settingsDisposable: Disposable?
     private static var subscribedToSettings = false
+    // Set by isSecretCode(_:) when it finds that no code is stored, cleared by LuminaKeychain when
+    // one is being stored.
+    static var foundNoSecretCode = false
 
     // Process-global reveal, main thread only - mirrors desktop's Revealed()/Reveal().
     public static var revealed: Bool {
@@ -177,10 +180,9 @@ public enum LuminaChatLock {
     }
 
     // Search-field helper: only attempts a reveal when it could actually do something (still
-    // hidden, something is locked, a code exists), so an ordinary search never pays for the
-    // string compare and a normal query is never mistaken for a reveal attempt. Mirrors
-    // desktop's MaybeRevealFromQuery / Android's tryRevealFromSearch exactly, including the
-    // trimmed comparison.
+    // hidden, something is locked, a code exists), so a normal query is never mistaken for a
+    // reveal attempt. Mirrors desktop's MaybeRevealFromQuery / Android's tryRevealFromSearch
+    // exactly, including the trimmed comparison.
     @discardableResult
     public static func maybeReveal(fromQuery text: String) -> Bool {
         if revealedFlag {
@@ -200,12 +202,24 @@ public enum LuminaChatLock {
     // field must not search for it: the query would go to Telegram, and with the chats revealed
     // already (or none locked) maybeReveal(fromQuery:) has nothing to do and lets it pass. Always
     // false without a code. A longer text that begins with the code is an ordinary search.
+    //
+    // The fields ask with every character that is typed, and with a code the Keychain is read each
+    // time. That there is no code is remembered, so that whoever has none pays for one read only.
+    // Main thread only, as are the fields and the setting that stores the code.
     public static func isSecretCode(_ text: String) -> Bool {
         let text = trimmedCode(text)
-        if text.isEmpty {
+        if text.isEmpty || foundNoSecretCode {
             return false
         }
-        return text == trimmedCode(LuminaKeychain.get(LuminaKeychainKey.chatLockCode))
+        switch LuminaKeychain.getData(LuminaKeychainKey.chatLockCode) {
+        case let .found(data):
+            return text == trimmedCode(String(data: data, encoding: .utf8))
+        case .notFound:
+            foundNoSecretCode = true
+            return false
+        case .unavailable:
+            return false
+        }
     }
 
     // Adds peerId to the locked set. Callers MUST check hasSecretCode() first (see the

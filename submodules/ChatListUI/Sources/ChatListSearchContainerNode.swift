@@ -756,8 +756,8 @@ public final class ChatListSearchContainerNode: SearchDisplayControllerContentNo
         // LuminaGram: chat-lock / private folder. The reveal code is typed into this same
         // ordinary chat-list search field: if chats are locked and `text` matches the
         // configured code, reveal them and swallow the query here so the code is never run as
-        // a real search and never appears in search results/history. Fail-open and a no-op
-        // for everyone who has never locked a chat - see LuminaChatLock.maybeReveal(fromQuery:).
+        // a real search and never appears in search results/history. Fail-open: without a code
+        // every text is searched for as before - see LuminaChatLock.isSecretCode(_:).
         // Mirrors desktop's Widget::applySearchUpdate() / Android's tryRevealFromSearch exactly.
         LuminaSettingsCache.ensureSubscribed(accountManager: self.context.sharedContext.accountManager)
         let isSecretCode = LuminaChatLock.isSecretCode(text)
