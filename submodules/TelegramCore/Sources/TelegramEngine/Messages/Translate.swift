@@ -471,8 +471,20 @@ private func _internal_translateMessagesByPeerId(account: Account, peerId: Engin
                                 let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
                                 var attributes = currentMessage.attributes.filter { !($0 is TranslationMessageAttribute) }
                                 
-                                let updatedAttribute: TranslationMessageAttribute = TranslationMessageAttribute(text: result.0, entities: result.1, additional: [], pollSolution: nil, toLang: toLang)
-                                attributes.append(updatedAttribute)
+                                let updatedAttribute: TranslationMessageAttribute
+                                if currentMessage.text.isEmpty {
+                                    updatedAttribute = TranslationMessageAttribute(text: result.0, entities: result.1, additional: [], pollSolution: nil, toLang: toLang)
+                                } else {
+                                    // LuminaGram: the caption keeps its own, stored above. That of what is said goes
+                                    // next to it.
+                                    let caption = currentMessage.attributes.first(where: { ($0 as? TranslationMessageAttribute)?.toLang == toLang }) as? TranslationMessageAttribute
+                                    updatedAttribute = TranslationMessageAttribute(text: caption?.text ?? "", entities: caption?.entities ?? [], additional: [TranslationMessageAttribute.Additional(text: result.0, entities: result.1)], pollSolution: nil, toLang: toLang)
+                                }
+                                // LuminaGram: a message that was transcribed anew in the meantime gets none, so that the
+                                // chat asks again. Its own translation may have been put under the text.
+                                if let transcript = currentMessage.attributes.first(where: { $0 is AudioTranscriptionMessageAttribute }) as? AudioTranscriptionMessageAttribute, transcript.text.hasPrefix(audioTranscription.0) {
+                                    attributes.append(updatedAttribute)
+                                }
                                 
                                 return .update(StoreMessage(id: currentMessage.id, customStableId: nil, globallyUniqueId: currentMessage.globallyUniqueId, groupingKey: currentMessage.groupingKey, threadId: currentMessage.threadId, timestamp: currentMessage.timestamp, flags: StoreMessageFlags(currentMessage.flags), tags: currentMessage.tags, globalTags: currentMessage.globalTags, localTags: currentMessage.localTags, forwardInfo: storeForwardInfo, authorId: currentMessage.author?.id, text: currentMessage.text, attributes: attributes, media: currentMessage.media))
                             })

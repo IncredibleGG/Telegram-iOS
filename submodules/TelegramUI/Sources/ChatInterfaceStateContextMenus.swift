@@ -1429,7 +1429,9 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                                         if controllerInteraction.summarizedMessageIds.contains(message.id), let attribute = message.attributes.first(where: { $0 is SummarizationMessageAttribute }) as? SummarizationMessageAttribute, let summary = attribute.summaryForLang(translateToLang) {
                                             storeMessageTextInPasteboard(summary.text, entities: summary.entities)
                                         } else if let translateToLang, let translation = message.attributes.first(where: { ($0 as? TranslationMessageAttribute)?.toLang == translateToLang }) as? TranslationMessageAttribute, !translation.text.isEmpty {
-                                            storeMessageTextInPasteboard(translation.text, entities: translation.entities)
+                                            // LuminaGram: with a transcript it is what is said, as without a translation.
+                                            let transcript = audioTranscription == nil ? nil : translation.additional.first
+                                            storeMessageTextInPasteboard(transcript?.text ?? translation.text, entities: transcript?.entities ?? translation.entities)
                                         } else {
                                             storeMessageTextInPasteboard(messageText, entities: messageEntities)
                                         }
@@ -1616,7 +1618,9 @@ func contextMenuForChatPresentationInterfaceState(chatPresentationInterfaceState
                         if controllerInteraction.summarizedMessageIds.contains(message.id), let attribute = message.attributes.first(where: { $0 is SummarizationMessageAttribute }) as? SummarizationMessageAttribute, let summary = attribute.summaryForLang(translateToLang) {
                             text = summary.text
                         } else if let translateToLang, let translation = message.attributes.first(where: { ($0 as? TranslationMessageAttribute)?.toLang == translateToLang }) as? TranslationMessageAttribute, !translation.text.isEmpty {
-                            text = translation.text
+                            // LuminaGram: the same as is copied above.
+                            let transcript = audioTranscription == nil ? nil : translation.additional.first
+                            text = transcript?.text ?? translation.text
                         }
                         
                         controllerInteraction.performTextSelectionAction(message, !isCopyProtected, NSAttributedString(string: text), nil, .speak)

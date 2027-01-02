@@ -1033,13 +1033,16 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         } else {
                             // LuminaGram: our own transcript gets its translation in a step of its own, under it in the
                             // same text (`LuminaVoiceTranscription`): none of the chat's has to be waited for, and none
-                            // takes its place. Of a message with a caption, the chat's is the caption's.
+                            // takes its place. Of a message with a caption, the chat's is the caption's, and the one of
+                            // what is said, if there is one, stands next to it.
                             let luminaTranscript = LuminaTranscript.of(EngineMessage(arguments.message))
-                            if let translateToLanguage = arguments.associatedData.translateToLanguage, !text.isEmpty && arguments.incoming, luminaTranscript?.hasTranslation != true, luminaTranscript == nil || arguments.message.text.isEmpty {
+                            if let translateToLanguage = arguments.associatedData.translateToLanguage, !text.isEmpty && arguments.incoming, luminaTranscript?.hasTranslation != true {
                                 isTranslating = luminaTranscript == nil
                                 for attribute in arguments.message.attributes {
-                                    if let attribute = attribute as? TranslationMessageAttribute, !attribute.text.isEmpty, attribute.toLang == translateToLanguage {
-                                        textString = NSAttributedString(string: attribute.text, font: textFont, textColor: messageTheme.primaryTextColor)
+                                    if let attribute = attribute as? TranslationMessageAttribute, attribute.toLang == translateToLanguage {
+                                        if let translation = arguments.message.text.isEmpty ? attribute.text : attribute.additional.first?.text, !translation.isEmpty {
+                                            textString = NSAttributedString(string: translation, font: textFont, textColor: messageTheme.primaryTextColor)
+                                        }
                                         isTranslating = false
                                         break
                                     }
