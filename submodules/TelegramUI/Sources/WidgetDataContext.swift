@@ -323,9 +323,16 @@ final class WidgetDataContext {
             }
         })
         
-        // LuminaGram: chat-lock / private folder, what the intents extension leaves out (LuminaLockedChats.swift).
+        // LuminaGram: chat-lock / private folder, what the widgets and the intents extension leave out
+        // (LuminaLockedChats.swift). This comes at every launch too: the widgets are reloaded only for a change.
         self.lockedChatsDisposable = LuminaChatLock.peerIdsKeptFromSystem(queue: queue, accountManager: accountManager).startStrict(next: { peerIds in
+            let isChanged = luminaLockedChats(rootPath: basePath) != (peerIds ?? Set())
             storeLuminaLockedChats(peerIds, rootPath: basePath)
+            if isChanged, #available(iOSApplicationExtension 14.0, iOS 14.0, *) {
+                #if arch(arm64) || arch(i386) || arch(x86_64)
+                WidgetCenter.shared.reloadAllTimelines()
+                #endif
+            }
         })
     }
     

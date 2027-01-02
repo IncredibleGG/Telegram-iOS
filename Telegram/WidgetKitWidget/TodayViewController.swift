@@ -105,6 +105,9 @@ private func getCommonTimeline(friends: [Friend]?, in context: TimelineProviderC
     let deviceSpecificEncryptionParameters = BuildConfig.deviceSpecificEncryptionParameters(rootPath, baseAppBundleId: baseAppBundleId)
     let encryptionParameters = EngineValueBoxEncryptionParameters(forceEncryptionIfNoSet: false, key: EngineValueBoxEncryptionParameters.Key(data: deviceSpecificEncryptionParameters.key)!, salt: EngineValueBoxEncryptionParameters.Salt(data: deviceSpecificEncryptionParameters.salt)!)
     
+    // LuminaGram: chat-lock / private folder. Widgets are outside the app: a chat that was chosen for one and locked later
+    // isn't shown there. It stays chosen, so it is back once it is unlocked.
+    let lockedPeerIds = luminaLockedChats(rootPath: rootPath)
     var itemsByAccount: [Int64: [(Int64, Friend)]] = [:]
     var itemOrder: [(Int64, Int64)] = []
     if let friends = friends {
@@ -119,6 +122,9 @@ private func getCommonTimeline(friends: [Friend]?, in context: TimelineProviderC
                 continue
             }
             guard let peerId = Int64(identifier[identifier.index(after: index)...]) else {
+                continue
+            }
+            if lockedPeerIds.contains(peerId) {
                 continue
             }
             if itemsByAccount[accountId] == nil {

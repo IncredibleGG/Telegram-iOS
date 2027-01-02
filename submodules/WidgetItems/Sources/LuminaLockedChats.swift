@@ -1,10 +1,11 @@
 import Foundation
 
-// LuminaGram: chat-lock / private folder (LuminaChatLock.swift). The intents extension offers chats for the widgets and
-// reads unread messages out, both outside the app, where a locked chat must not turn up. It cannot tell by itself which
-// ones are locked: that is in the app's settings, and whether there is a secret code at all is in the app's Keychain,
-// which extensions don't see. So the app leaves the list beside the other files it writes for its extensions. Ids of
-// chats (PeerId.toInt64()) and nothing else: never the code. Without the file nothing is left out.
+// LuminaGram: chat-lock / private folder (LuminaChatLock.swift). The widgets show chats, the intents extension offers
+// chats for them and reads unread messages out, all of it outside the app, where a locked chat must not turn up. They
+// cannot tell by themselves which ones are locked: that is in the app's settings, and whether there is a secret code at
+// all is in the app's Keychain, which extensions don't see. So the app leaves the list beside the other files it writes
+// for its extensions. Ids of chats (PeerId.toInt64()) and nothing else: never the code. Without the file nothing is left
+// out.
 
 public func luminaLockedChatsPath(rootPath: String) -> String {
     return rootPath + "/luminaLockedChats.json"
