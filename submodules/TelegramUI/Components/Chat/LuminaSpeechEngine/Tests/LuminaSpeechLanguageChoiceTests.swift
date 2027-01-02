@@ -6,7 +6,7 @@ final class LuminaSpeechLanguageChoiceTests: XCTestCase {
     /// The vectors all three LuminaGram apps have to answer alike, in whatever order the languages come.
     func testTheSharedVectors() throws {
         let vectors = try XCTUnwrap(try TestFiles.json("lang-choice-vectors.json")["vectors"] as? [[String: Any]])
-        XCTAssertEqual(vectors.count, 434)
+        XCTAssertEqual(vectors.count, 447)
         for (index, vector) in vectors.enumerated() {
             let speechSeconds = try XCTUnwrap(vector["sec"] as? Double)
             let downloadedLanguages = Set(try XCTUnwrap(vector["downloaded"] as? [String]))
@@ -62,7 +62,7 @@ final class LuminaSpeechLanguageChoiceTests: XCTestCase {
 
     /// The sender's language is looked up unless one is heard so clearly that it can't matter.
     func testWhatIsBeyondDoubt() {
-        for (probabilities, isBeyondDoubt) in [(["zh": 0.90, "yue": 0.02], true), (["zh": 0.89, "yue": 0.1], false), (["other": 0.95, "en": 0.02], false), ([:], false)] as [([String: Double], Bool)] {
+        for (probabilities, isBeyondDoubt) in [(["zh": 0.90, "yue": 0.02], true), (["zh": 0.89, "yue": 0.1], false), (["other": 0.95, "en": 0.02], false), (["ru": 0.97], true), (["hi": 0.97], false), (["hr": 0.95], false), ([:], false)] as [([String: Double], Bool)] {
             XCTAssertEqual(LuminaSpeechLanguageChoice.isBeyondDoubt(probabilities: probabilities), isBeyondDoubt, "\(probabilities)")
         }
     }

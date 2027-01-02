@@ -64,12 +64,18 @@ public enum LuminaSpeechLanguageChoice {
     /// How much more what the sender writes counts than what is heard, to tell close languages apart.
     private static let textWeightAmongClose = 64.0
 
+    /// Not even people can tell Malay from Indonesian by a few words, and Bosnian, Croatian and Serbian, or Hindi and Urdu,
+    /// are spoken alike and written in different scripts. So when the sender writes in one of these it is that one, however
+    /// clearly another one of them is heard.
+    private static func isUpToSender(_ languages: [String]) -> Bool {
+        return ["id", "bs", "hi"].contains(where: { languages.contains($0) })
+    }
+
     /// Which of some close languages it is, if the sender writes in one of them. The ear can hardly tell them apart, but the
-    /// sender has. Not even people can tell Malay from Indonesian by a few words, and Bosnian, Croatian and Serbian, or Hindi
-    /// and Urdu, are spoken alike and written in different scripts. So that is up to them. Anything else can still be clear
-    /// enough: many write Ukrainian and speak Russian, and with the wrong one of the two a recognizer writes nonsense.
+    /// sender has. Where that is not up to them another one can still be clear enough: many write Ukrainian and speak Russian,
+    /// and with the wrong one of the two a recognizer writes nonsense.
     private static func language(among languages: [String], heard: [(key: String, value: Double)], textLanguage: String) -> String {
-        if ["id", "bs", "hi"].contains(where: { languages.contains($0) }) {
+        if LuminaSpeechLanguageChoice.isUpToSender(languages) {
             return textLanguage
         }
         let score: ((key: String, value: Double)) -> Double = { entry in
@@ -100,7 +106,11 @@ public enum LuminaSpeechLanguageChoice {
 
     /// Whether a language is heard so clearly that it is chosen whatever the sender writes: that need not be looked up.
     public static func isBeyondDoubt(probabilities: [String: Double]) -> Bool {
-        return probabilities.contains(where: { LuminaSpeechLanguageChoice.isLanguage($0.key) && $0.value >= LuminaSpeechLanguageChoice.requiredProbabilityAgainstText })
+        return probabilities.contains(where: {
+            return LuminaSpeechLanguageChoice.isLanguage($0.key)
+                && $0.value >= LuminaSpeechLanguageChoice.requiredProbabilityAgainstText
+                && !LuminaSpeechLanguageChoice.isUpToSender(Group(of: $0.key).languages)
+        })
     }
 
     /// - Parameters:
@@ -128,6 +138,10 @@ public enum LuminaSpeechLanguageChoice {
         }
 
         if let likeliest = heard.max(by: { $0.value < $1.value }), likeliest.value >= required(Group(of: likeliest.key)) {
+            let languages = Group(of: likeliest.key).languages
+            if let textLanguage, languages.contains(textLanguage), LuminaSpeechLanguageChoice.isUpToSender(languages) {
+                return Choice(language: textLanguage, how: .direct)
+            }
             return Choice(language: likeliest.key, how: .direct)
         }
 
