@@ -74,6 +74,8 @@ public class ItemListDisclosureItem: ListViewItem, ItemListItem, ListItemCompone
     let clearHighlightAutomatically: Bool
     public let tag: ItemListItemTag?
     public let shimmeringIndex: Int?
+    /// LuminaGram: what a long press does. VoiceOver offers it by its title.
+    let longTapAction: (title: String, action: () -> Void)?
     
     public init(
         presentationData: ItemListPresentationData,
@@ -101,7 +103,8 @@ public class ItemListDisclosureItem: ListViewItem, ItemListItem, ListItemCompone
         action: (() -> Void)?,
         clearHighlightAutomatically: Bool = true,
         tag: ItemListItemTag? = nil,
-        shimmeringIndex: Int? = nil
+        shimmeringIndex: Int? = nil,
+        longTapAction: (title: String, action: () -> Void)? = nil
     ) {
         self.presentationData = presentationData
         self.systemStyle = systemStyle
@@ -129,6 +132,7 @@ public class ItemListDisclosureItem: ListViewItem, ItemListItem, ListItemCompone
         self.clearHighlightAutomatically = clearHighlightAutomatically
         self.tag = tag
         self.shimmeringIndex = shimmeringIndex
+        self.longTapAction = longTapAction
     }
     
     public func nodeConfiguredForParams(async: @escaping (@escaping () -> Void) -> Void, params: ListViewItemLayoutParams, synchronousLoads: Bool, neighbors: ListViewItemNeighbors, completion: @escaping (ListViewItemNode, @escaping () -> (Signal<Void, NoError>?, (ListViewItemApply) -> Void)) -> Void) {
@@ -590,6 +594,14 @@ public class ItemListDisclosureItemNode: ListViewItemNode, ItemListItemNode {
                     } else {
                         strongSelf.activateArea.accessibilityTraits = [.button, .notEnabled]
                     }
+                    if let longTapAction = item.longTapAction {
+                        strongSelf.activateArea.view.accessibilityCustomActions = [UIAccessibilityCustomAction(name: longTapAction.title, actionHandler: { _ in
+                            longTapAction.action()
+                            return true
+                        })]
+                    } else if currentItem?.longTapAction != nil {
+                        strongSelf.activateArea.view.accessibilityCustomActions = nil
+                    }
                     
                     if let icon = item.icon {
                         if strongSelf.iconNode.supernode == nil {
@@ -971,5 +983,13 @@ public class ItemListDisclosureItemNode: ListViewItemNode, ItemListItemNode {
     
     override public func animateRemoved(_ currentTimestamp: Double, duration: Double) {
         self.layer.animateAlpha(from: 1.0, to: 0.0, duration: 0.15, removeOnCompletion: false)
+    }
+    
+    override public func longTapped() {
+        self.item?.longTapAction?.action()
+    }
+    
+    override public var canBeLongTapped: Bool {
+        return self.item?.longTapAction != nil
     }
 }

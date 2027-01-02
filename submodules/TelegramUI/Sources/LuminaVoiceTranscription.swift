@@ -263,13 +263,12 @@ public enum LuminaVoiceTranscription {
                 // (default google_web, keyless) — the stock context.engine.messages.translate hits
                 // the premium messages.translateText RPC and returns .premiumRequired for free users,
                 // so the transcript was never translated. Same path chat translation uses.
-                let peerId = message.id.peerId
                 // LuminaGram: the keyless google_web (GTX) endpoint fails transiently (network
                 // blips, HTTP 429, an occasional empty/echoed body). Chat translation hides this by
                 // being re-driven by chatTranslationState and retried on the next emission; this
                 // fires once, so without a retry a single blip is a permanent, visible miss for that
                 // transcript. Retry a few times with backoff, treating an empty body as retryable.
-                let _ = (translateTranscriptWithRetry(text: text, toLang: targetLang, peerId: peerId, context: context, attemptsLeft: 3)
+                let _ = (translateTranscriptWithRetry(text: text, of: message, toLang: targetLang, context: context, attemptsLeft: 3)
                 |> deliverOnMainQueue).start(next: { translated in
                     guard let translated else {
                         return
@@ -289,17 +288,27 @@ public enum LuminaVoiceTranscription {
 
     // LuminaGram: retry the free google_web (GTX) translation on transient failure, mirroring the
     // recovery that chat translation gets for free via its re-driven subscription.
-    private static func translateTranscriptWithRetry(text: String, toLang: String, peerId: EnginePeer.Id, context: AccountContext, attemptsLeft: Int) -> Signal<String?, NoError> {
+    private static func translateTranscriptWithRetry(text: String, of message: Message, toLang: String, context: AccountContext, attemptsLeft: Int) -> Signal<String?, NoError> {
         let attempt: Signal<String?, LuminaTranslateError> = LuminaTranslatorRegistry.current(context: context)
         |> castError(LuminaTranslateError.self)
         |> mapToSignal { engine -> Signal<LuminaTranslationResult, LuminaTranslateError> in
-            return engine.translate(text: text, toLang: toLang, peerId: peerId, context: context)
+            return engine.translate(text: text, toLang: toLang, peerId: message.id.peerId, context: context)
         }
         |> mapToSignal { result -> Signal<String?, LuminaTranslateError> in
             let trimmedResult = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmedResult.isEmpty ? .fail(.network("empty")) : .single(result.text)
         }
-        return attempt
+        // Before every attempt: a message that was deleted in the meantime, or has got another text, sends nothing more.
+        return context.account.postbox.transaction { transaction -> Bool in
+            guard let messageId = currentId(of: message, transaction: transaction), let current = transaction.getMessage(messageId) else {
+                return false
+            }
+            return transcriptText(of: current) == text
+        }
+        |> castError(LuminaTranslateError.self)
+        |> mapToSignal { isStillThere -> Signal<String?, LuminaTranslateError> in
+            return isStillThere ? attempt : .single(nil)
+        }
         |> `catch` { error -> Signal<String?, NoError> in
             guard attemptsLeft > 0 else {
                 return .single(nil)
@@ -316,8 +325,12 @@ public enum LuminaVoiceTranscription {
             }
             return Signal<String?, NoError>.complete()
             |> delay(backoff, queue: Queue.concurrentDefaultQueue())
-            |> then(translateTranscriptWithRetry(text: text, toLang: toLang, peerId: peerId, context: context, attemptsLeft: attemptsLeft - 1))
+            |> then(translateTranscriptWithRetry(text: text, of: message, toLang: toLang, context: context, attemptsLeft: attemptsLeft - 1))
         }
+    }
+
+    private static func transcriptText(of message: Message) -> String? {
+        return (message.attributes.first(where: { $0 is AudioTranscriptionMessageAttribute }) as? AudioTranscriptionMessageAttribute)?.text
     }
 
     /// Everything at once, so the message is laid out once. The transcription's id is 0, which says that no server knows
@@ -331,13 +344,16 @@ public enum LuminaVoiceTranscription {
             }
             var isStored = false
             transaction.updateMessage(messageId, update: { currentMessage in
-                if let previousText {
-                    guard let current = currentMessage.attributes.first(where: { $0 is AudioTranscriptionMessageAttribute }) as? AudioTranscriptionMessageAttribute, current.text == previousText else {
-                        return .skip
-                    }
+                if let previousText, transcriptText(of: currentMessage) != previousText {
+                    return .skip
                 }
                 let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
                 var attributes = currentMessage.attributes.filter { !($0 is AudioTranscriptionMessageAttribute) && !($0 is DerivedDataMessageAttribute) }
+                if previousText == nil && currentMessage.text.isEmpty {
+                    // The chat's translation is of the text before, and the bubble would go on showing it in place of
+                    // this one. That of a caption stays.
+                    attributes.removeAll(where: { $0 is TranslationMessageAttribute })
+                }
                 attributes.append(AudioTranscriptionMessageAttribute(id: 0, text: text, isPending: false, didRate: false, error: nil))
                 attributes.append(DerivedDataMessageAttribute(data: transcript.stored(in: currentMessage.derivedDataAttribute?.data ?? [:], words: words)))
                 isStored = true

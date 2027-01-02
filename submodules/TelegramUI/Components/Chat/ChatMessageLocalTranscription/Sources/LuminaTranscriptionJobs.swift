@@ -21,7 +21,7 @@ public final class LuminaTranscriptionJobs {
     /// A message for as long as it is the same one in the chat (`stableId`). Its id won't do: a message that is being sent
     /// gets another one when it arrives, and a job that runs then is still its job.
     public struct Key: Hashable {
-        private let accountPeerId: EnginePeer.Id
+        public let accountPeerId: EnginePeer.Id
         private let peerId: EnginePeer.Id
         private let stableId: UInt32
         /// For a message that isn't stored: it has no stable id, and its own doesn't change.
