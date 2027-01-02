@@ -148,7 +148,9 @@ public func communityChatListItemSummaries(postbox: Postbox, communityIds: [Peer
             return result
         }
 
-        return combineLatest(topMessages, readCounts, luminaHiddenPeerIds)
+        // The hidden chats come from the main queue, the other two from the database's. Combined on two queues, an old
+        // result can be delivered after a newer one and stay, so all three meet on the database's.
+        return combineLatest(topMessages, readCounts, luminaHiddenPeerIds |> deliverOn(Postbox.sharedQueue))
         |> map { topMessages, readCounts, luminaHiddenPeerIds -> [PeerId: CommunityChatListItemSummary] in
             var result: [PeerId: CommunityChatListItemSummary] = [:]
 

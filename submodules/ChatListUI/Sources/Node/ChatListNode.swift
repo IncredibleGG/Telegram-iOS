@@ -2247,11 +2247,17 @@ public final class ChatListNode: ListViewImpl {
             shouldLoadCanMessagePeer = false
         }
         
+        // LuminaGram: chat-lock / private folder (LuminaChatLock.swift). Followed once for all views of the list: followed
+        // anew for each of them, it would have to answer from the main queue every time, and a view that waits for that can
+        // be replaced by the next one before it is shown. The scroll position it came with would be lost.
+        let luminaHiddenPeerIds = Promise<Set<Int64>?>()
+        luminaHiddenPeerIds.set(LuminaChatLock.hiddenPeerIds(accountManager: context.sharedContext.accountManager))
+        
         let chatListViewUpdate = self.chatListLocation.get()
         |> distinctUntilChanged
         |> mapToSignal { request -> Signal<(ChatListNodeViewUpdate, ChatListFilter?), NoError> in
             let listLocation = request.location
-            return chatListViewForLocation(chatListLocation: location, location: listLocation, account: context.account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer, unreadOnly: request.unreadOnly, luminaHiddenPeerIds: LuminaChatLock.hiddenPeerIds(accountManager: context.sharedContext.accountManager))
+            return chatListViewForLocation(chatListLocation: location, location: listLocation, account: context.account, shouldLoadCanMessagePeer: shouldLoadCanMessagePeer, unreadOnly: request.unreadOnly, luminaHiddenPeerIds: luminaHiddenPeerIds.get())
             |> map { update in
                 return (update, listLocation.filter)
             }
