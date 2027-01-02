@@ -187,11 +187,19 @@ public enum LuminaVoiceTranscription {
         return Dictionary(uniqueKeysWithValues: luminaDetectLanguageHypotheses(text, maximum: 4).map { ($0.key.rawValue, $0.value) })
     }
 
-    /// What was written in the chat lately, the newest first: by the author of `message` alone (`true`), or by everybody on
-    /// his side of the chat.
+    /// Who speaks in `message`, which is not who has forwarded it here. Nil: he doesn't want to be known.
+    private static func originalAuthorId(of message: Message) -> PeerId? {
+        if let forwardInfo = message.forwardInfo {
+            return forwardInfo.author?.id
+        }
+        return message.author?.id
+    }
+
+    /// What was written in the chat lately, the newest first: by who speaks in `message` alone (`true`, nothing if he isn't
+    /// known), or by everybody on the same side of the chat.
     private static func recentTexts(context: AccountContext, message: Message) -> Signal<(Bool) -> String, NoError> {
         let accountPeerId = context.account.peerId
-        let voiceAuthorId = message.author?.id
+        let voiceAuthorId = originalAuthorId(of: message)
         let voiceIncoming = message.effectivelyIncoming(accountPeerId)
         return context.account.viewTracker.aroundMessageHistoryViewForLocation(
             .peer(peerId: message.id.peerId, threadId: nil),
@@ -214,11 +222,7 @@ public enum LuminaVoiceTranscription {
                     }
                     let mIncoming = m.effectivelyIncoming(accountPeerId)
                     if authorOnly {
-                        if let voiceAuthorId {
-                            if m.author?.id != voiceAuthorId {
-                                continue
-                            }
-                        } else if mIncoming != voiceIncoming {
+                        guard let voiceAuthorId, m.author?.id == voiceAuthorId else {
                             continue
                         }
                     } else if mIncoming != voiceIncoming {
