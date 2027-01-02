@@ -76,6 +76,8 @@ final class LuminaTranscriber {
         var pack: LuminaSpeechPack?
         /// What was heard, for a second choice in case that pack finds nothing to write. Gone once it is made.
         var heard: LuminaSpeechRecognizer.Heard?
+        /// What the author writes in, once that was looked up (nil inside: it isn't clear). A second choice goes by it too.
+        var authorLanguage: String??
         /// It started over because a model on the device was damaged: once.
         var isRestarted = false
         var isEnded = false
@@ -414,12 +416,17 @@ final class LuminaTranscriber {
             completion(choose(nil).language)
             return
         }
+        if let authorLanguage = job.authorLanguage {
+            completion(choose(authorLanguage).language)
+            return
+        }
         job.lookup.set((LuminaVoiceTranscription.authorLanguage(context: job.context, message: job.message._asMessage())
         |> timeout(5.0, queue: Queue.mainQueue(), alternate: .single(nil))
-        |> deliverOnMainQueue).start(next: { language in
-            guard !ticket.isCancelled else {
+        |> deliverOnMainQueue).start(next: { [weak job] language in
+            guard let job, !ticket.isCancelled else {
                 return
             }
+            job.authorLanguage = .some(language)
             completion(choose(language).language)
         }))
     }
