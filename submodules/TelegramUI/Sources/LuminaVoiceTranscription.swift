@@ -349,6 +349,11 @@ public enum LuminaVoiceTranscription {
                 }
                 let storeForwardInfo = currentMessage.forwardInfo.flatMap(StoreMessageForwardInfo.init)
                 var attributes = currentMessage.attributes.filter { !($0 is AudioTranscriptionMessageAttribute) && !($0 is DerivedDataMessageAttribute) }
+                if previousText == nil && currentMessage.text.isEmpty {
+                    // The chat's translation is of the text before, and the bubble would go on showing it in place of
+                    // this one. That of a caption stays.
+                    attributes.removeAll(where: { $0 is TranslationMessageAttribute })
+                }
                 attributes.append(AudioTranscriptionMessageAttribute(id: 0, text: text, isPending: false, didRate: false, error: nil))
                 attributes.append(DerivedDataMessageAttribute(data: transcript.stored(in: currentMessage.derivedDataAttribute?.data ?? [:], words: words)))
                 isStored = true

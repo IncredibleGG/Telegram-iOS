@@ -1033,9 +1033,9 @@ public final class ChatMessageInteractiveFileNode: ASDisplayNode {
                         } else {
                             // LuminaGram: our own transcript gets its translation in a step of its own, under it in the
                             // same text (`LuminaVoiceTranscription`): none of the chat's has to be waited for, and none
-                            // takes its place.
+                            // takes its place. Of a message with a caption, the chat's is the caption's.
                             let luminaTranscript = LuminaTranscript.of(EngineMessage(arguments.message))
-                            if let translateToLanguage = arguments.associatedData.translateToLanguage, !text.isEmpty && arguments.incoming, luminaTranscript?.hasTranslation != true {
+                            if let translateToLanguage = arguments.associatedData.translateToLanguage, !text.isEmpty && arguments.incoming, luminaTranscript?.hasTranslation != true, luminaTranscript == nil || arguments.message.text.isEmpty {
                                 isTranslating = luminaTranscript == nil
                                 for attribute in arguments.message.attributes {
                                     if let attribute = attribute as? TranslationMessageAttribute, !attribute.text.isEmpty, attribute.toLang == translateToLanguage {
