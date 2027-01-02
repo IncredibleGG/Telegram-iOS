@@ -187,7 +187,10 @@ public enum LuminaVoiceTranscription {
         return Dictionary(uniqueKeysWithValues: luminaDetectLanguageHypotheses(text, maximum: 4).map { ($0.key.rawValue, $0.value) })
     }
 
-    /// Who speaks in `message`, which is not who has forwarded it here. Nil: he doesn't want to be known.
+    /// Links, mentions, hashtags and commands: English to the detector, whoever writes them.
+    private static let noLanguage = "(?:https?://|www\\.|[@#/])\\S+"
+
+    /// Who speaks in `message` or has written it, which is not who has forwarded it here. Nil: he doesn't want to be known.
     private static func originalAuthorId(of message: Message) -> PeerId? {
         if let forwardInfo = message.forwardInfo {
             return forwardInfo.author?.id
@@ -222,13 +225,15 @@ public enum LuminaVoiceTranscription {
                     }
                     let mIncoming = m.effectivelyIncoming(accountPeerId)
                     if authorOnly {
-                        guard let voiceAuthorId, m.author?.id == voiceAuthorId else {
+                        guard let voiceAuthorId, originalAuthorId(of: m) == voiceAuthorId else {
                             continue
                         }
                     } else if mIncoming != voiceIncoming {
                         continue
                     }
-                    let text = m.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    // What was translated before it was sent is in the language of the reader: what was typed counts.
+                    let typed = luminaOriginalText(for: m) ?? m.text
+                    let text = typed.replacingOccurrences(of: noLanguage, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
                     if text.count < 2 {
                         continue
                     }
