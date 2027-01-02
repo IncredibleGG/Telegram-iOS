@@ -146,6 +146,18 @@ public enum LuminaChatLock {
         return Set(settings.lockedChats)
     }
 
+    // The same for the app, followed: the current value, then a new one whenever it differs. The
+    // secret code is in the Keychain, not in LuminaSettings: changes() tells when one is set or
+    // cleared.
+    public static func peerIdsKeptFromSystem(queue: Queue, accountManager: AccountManager<TelegramAccountManagerTypes>) -> Signal<Set<Int64>?, NoError> {
+        return combineLatest(queue: queue, accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.luminaSettings]), nowAndChanges(accountManager: accountManager))
+        |> map { sharedData, _ -> Set<Int64>? in
+            let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.luminaSettings]?.get(LuminaSettings.self) ?? LuminaSettings.defaultSettings
+            return peerIdsKeptFromSystem(settings: settings, isMainApp: true)
+        }
+        |> distinctUntilChanged
+    }
+
     // Called by LuminaKeychain when a secret code was set for the first time or cleared (not when
     // it was replaced): locked chats are hidden only while there is one, so whatever listens to
     // changes() has to look again.

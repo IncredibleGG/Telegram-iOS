@@ -256,20 +256,7 @@ private func manageableSpotlightContacts(appBasePath: String, accounts: Signal<[
 // made for a locked chat (TelegramIntents.swift); the ones from before it was locked are taken back here, at launch
 // and whenever the locked chats change or a code is set or cleared.
 private func withoutLockedChats(queue: Queue, accountManager: AccountManager<TelegramAccountManagerTypes>) -> (Signal<[EnginePeer.Id: SpotlightIndexStorageItem], NoError>) -> Signal<[EnginePeer.Id: SpotlightIndexStorageItem], NoError> {
-    // The secret code is in the Keychain, not in LuminaSettings: LuminaChatLock tells when one is set or cleared. It
-    // is subscribed to on the main queue, like everywhere else.
-    let lockChanges = deferred { () -> Signal<Void, NoError> in
-        return .single(Void())
-        |> then(LuminaChatLock.changes(accountManager: accountManager))
-    }
-    |> runOn(Queue.mainQueue())
-
-    let lockedPeerIds = combineLatest(queue: queue, accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.luminaSettings]), lockChanges)
-    |> map { sharedData, _ -> Set<Int64>? in
-        let settings = sharedData.entries[ApplicationSpecificSharedDataKeys.luminaSettings]?.get(LuminaSettings.self) ?? LuminaSettings.defaultSettings
-        return LuminaChatLock.peerIdsKeptFromSystem(settings: settings, isMainApp: true)
-    }
-    |> distinctUntilChanged
+    let lockedPeerIds = LuminaChatLock.peerIdsKeptFromSystem(queue: queue, accountManager: accountManager)
     |> beforeNext { lockedPeerIds in
         if let lockedPeerIds {
             deleteSendMessageIntents(rawPeerIds: lockedPeerIds)

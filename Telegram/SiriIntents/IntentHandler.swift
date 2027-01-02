@@ -667,6 +667,8 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
             }
         }
         
+        let lockedPeerIds = self.rootPath.map(luminaLockedChats(rootPath:)) ?? Set()
+        
         self.actionDisposable.set((self.accountPromise.get()
         |> take(1)
         |> castError(IntentHandlingError.self)
@@ -711,7 +713,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
                     messages = getMessages(account: account, ids: ids)
                 case let .unread(excludingNotifications):
                     if excludingNotifications.isEmpty {
-                        messages = unreadMessages(account: account)
+                        messages = unreadMessages(account: account, lockedPeerIds: lockedPeerIds)
                     } else {
                         messages = account.postbox.transaction { transaction -> Set<String> in
                             return Set(excludingNotifications.compactMap { requestIdentifier in
@@ -719,7 +721,7 @@ class DefaultIntentHandler: INExtension, INSendMessageIntentHandling, INSearchFo
                             }.map(intentMessageIdentifier))
                         }
                         |> mapToSignal { excludedIdentifiers -> Signal<[INMessage], NoError> in
-                            return unreadMessages(account: account)
+                            return unreadMessages(account: account, lockedPeerIds: lockedPeerIds)
                             |> map { messages -> [INMessage] in
                                 return messages.filter { !excludedIdentifiers.contains($0.identifier) }
                             }
@@ -1096,6 +1098,9 @@ private final class WidgetIntentHandler {
             return
         }
         
+        // LuminaGram: chat-lock / private folder. Widgets are outside the app, locked chats aren't offered for them.
+        let lockedPeerIds = luminaLockedChats(rootPath: rootPath)
+        
         self.searchDisposable.set((self.allAccounts.get()
         |> castError(Error.self)
         |> take(1)
@@ -1118,7 +1123,7 @@ private final class WidgetIntentHandler {
                     if let searchTerm = searchTerm {
                         if !searchTerm.isEmpty {
                             for renderedPeer in transaction.searchPeers(query: searchTerm, predicate: nil) {
-                                if let peer = renderedPeer.peer, !(peer is TelegramSecretChat), !peer.isDeleted {
+                                if let peer = renderedPeer.peer, !(peer is TelegramSecretChat), !peer.isDeleted, !lockedPeerIds.contains(peer.id.toInt64()) {
                                     peers.append(peer)
                                 }
                             }
@@ -1129,7 +1134,7 @@ private final class WidgetIntentHandler {
                         }
                     } else {
                         for renderedPeer in transaction.getTopChatListEntries(groupId: .root, count: 50) {
-                            if let peer = renderedPeer.peer, !(peer is TelegramSecretChat), !peer.isDeleted {
+                            if let peer = renderedPeer.peer, !(peer is TelegramSecretChat), !peer.isDeleted, !lockedPeerIds.contains(peer.id.toInt64()) {
                                 peers.append(peer)
                             }
                         }
@@ -1173,6 +1178,9 @@ private final class WidgetIntentHandler {
             return []
         }
         
+        // As in the list above, and nobody chose these.
+        let lockedPeerIds = luminaLockedChats(rootPath: rootPath)
+        
         var resultItems: [Friend] = []
         
         let semaphore: DispatchSemaphore = DispatchSemaphore(value: 0)
@@ -1190,7 +1198,7 @@ private final class WidgetIntentHandler {
                     var peers: [Peer] = []
                     
                     for id in _internal_getRecentPeers(transaction: transaction) {
-                        if let peer = transaction.getPeer(id), !(peer is TelegramSecretChat), !peer.isDeleted {
+                        if let peer = transaction.getPeer(id), !(peer is TelegramSecretChat), !peer.isDeleted, !lockedPeerIds.contains(peer.id.toInt64()) {
                             peers.append(peer)
                         }
                         if peers.count >= 8 {

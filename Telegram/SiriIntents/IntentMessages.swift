@@ -99,6 +99,8 @@ func firstSettledValue<T>(_ signal: Signal<T, NoError>, isSettled: @escaping (T)
 /// The views the unread scan reads: the main chat list, and one chat's newest messages.
 struct UnreadMessagesViews {
     var accountPeerId: PeerId
+    /// LuminaGram: chat-lock / private folder (LuminaLockedChats.swift). Nothing in these chats is read out.
+    var lockedPeerIds: Set<Int64>
     var chatList: Signal<ChatListView, NoError>
     var history: (PeerId, MessageHistoryViewReadState?) -> Signal<MessageHistoryView, NoError>
 }
@@ -111,9 +113,10 @@ private let unreadMessagesSettleTimeout: Double = 3.0
 /// raw store views emit nothing beneath a hole and never fill it, so a chat list or a chat
 /// whose top is not loaded would otherwise read as "no new messages".
 @available(iOSApplicationExtension 10.0, iOS 10.0, *)
-func unreadMessages(account: Account) -> Signal<[INMessage], NoError> {
+func unreadMessages(account: Account, lockedPeerIds: Set<Int64> = Set()) -> Signal<[INMessage], NoError> {
     return unreadMessages(views: UnreadMessagesViews(
         accountPeerId: account.peerId,
+        lockedPeerIds: lockedPeerIds,
         chatList: firstSettledValue(account.viewTracker.tailChatListView(groupId: .root, count: 20) |> map { $0.0 }, isSettled: { view in
             return !view.entries.contains(where: { entry in
                 if case .HoleEntry = entry {
@@ -130,9 +133,10 @@ func unreadMessages(account: Account) -> Signal<[INMessage], NoError> {
 
 /// The same scan over the raw store, for tests; a store without holes reads the same.
 @available(iOSApplicationExtension 10.0, iOS 10.0, *)
-func unreadMessages(postbox: Postbox, accountPeerId: PeerId) -> Signal<[INMessage], NoError> {
+func unreadMessages(postbox: Postbox, accountPeerId: PeerId, lockedPeerIds: Set<Int64> = Set()) -> Signal<[INMessage], NoError> {
     return unreadMessages(views: UnreadMessagesViews(
         accountPeerId: accountPeerId,
+        lockedPeerIds: lockedPeerIds,
         chatList: postbox.tailChatListView(groupId: .root, count: 20, summaryComponents: ChatListEntrySummaryComponents()) |> take(1) |> map { $0.0 },
         history: { peerId, fixedCombinedReadStates in
             return postbox.aroundMessageHistoryViewForLocation(.peer(peerId: peerId, threadId: nil), anchor: .upperBound, ignoreMessagesInTimestampRange: nil, ignoreMessageIds: Set(), count: 10, fixedCombinedReadStates: fixedCombinedReadStates, topTaggedMessageIdNamespaces: Set(), tag: nil, appendMessagesFromTheSameGroup: false, namespaces: .not(Namespaces.Message.allNonRegular), orderStatistics: .combinedLocation) |> take(1) |> map { $0.0 }
@@ -162,6 +166,11 @@ func unreadMessages(views: UnreadMessagesViews) -> Signal<[INMessage], NoError> 
             
             if !unreadMessagesIncludePeer(peerId) {
                 considered.append("\(peerId): excluded namespace")
+                continue
+            }
+            
+            // Not in the log either.
+            if views.lockedPeerIds.contains(peerId.toInt64()) {
                 continue
             }
             

@@ -125,6 +125,16 @@ final class UnreadMessagesScanTests: XCTestCase {
         XCTAssertEqual(messages.first?.sender?.displayName, "Daily News")
     }
 
+    /// LuminaGram: chat-lock / private folder. A locked chat is passed over, the others are read out as ever.
+    func testALockedChatIsNotReported() {
+        self.seed(chat: self.alice, author: self.alice, messages: [(10, "locked")], readUpTo: 0)
+        self.seed(chat: self.ride, author: self.bob, messages: [(20, "not locked")], readUpTo: 0)
+
+        let messages = self.store.first(unreadMessages(postbox: self.postbox, accountPeerId: self.me.id, lockedPeerIds: [self.alice.id.toInt64()])) ?? []
+
+        XCTAssertEqual(messages.map { $0.content }, ["not locked"], self.storeState([self.alice, self.ride]))
+    }
+
     func testReadChatsAreNotReported() {
         self.seed(chat: self.alice, author: self.alice, messages: [(10, "hi")], readUpTo: 10)
 

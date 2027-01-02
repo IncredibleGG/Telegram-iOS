@@ -95,8 +95,9 @@ final class WidgetDataContext {
     private var disposable: Disposable?
     private var widgetPresentationDataDisposable: Disposable?
     private var notificationPresentationDataDisposable: Disposable?
+    private var lockedChatsDisposable: Disposable?
     
-    init(basePath: String, inForeground: Signal<Bool, NoError>, activeAccounts: Signal<[Account], NoError>, presentationData: Signal<PresentationData, NoError>, appLockContext: AppLockContextImpl) {
+    init(basePath: String, accountManager: AccountManager<TelegramAccountManagerTypes>, inForeground: Signal<Bool, NoError>, activeAccounts: Signal<[Account], NoError>, presentationData: Signal<PresentationData, NoError>, appLockContext: AppLockContextImpl) {
         self.reloadManager = WidgetReloadManager(inForeground: inForeground)
         
         let queue = Queue()
@@ -321,11 +322,17 @@ final class WidgetDataContext {
                 let _ = try? FileManager.default.removeItem(atPath: path)
             }
         })
+        
+        // LuminaGram: chat-lock / private folder, what the intents extension leaves out (LuminaLockedChats.swift).
+        self.lockedChatsDisposable = LuminaChatLock.peerIdsKeptFromSystem(queue: queue, accountManager: accountManager).startStrict(next: { peerIds in
+            storeLuminaLockedChats(peerIds, rootPath: basePath)
+        })
     }
     
     deinit {
         self.disposable?.dispose()
         self.widgetPresentationDataDisposable?.dispose()
         self.notificationPresentationDataDisposable?.dispose()
+        self.lockedChatsDisposable?.dispose()
     }
 }
