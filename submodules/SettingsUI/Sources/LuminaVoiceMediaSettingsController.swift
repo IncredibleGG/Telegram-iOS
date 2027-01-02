@@ -89,7 +89,7 @@ private enum LuminaVoiceMediaEntry: ItemListNodeEntry {
     case voiceEngine(LuminaSttEngine, isSelected: Bool)
     case voiceEngineFooter
 
-    /// How many models are on the device, and the bytes they take.
+    /// How many models are ready to be used, and the bytes they take.
     case voiceLanguages(count: Int, size: Int64)
     case sttAutoPipeline(Bool)
     case autoTranslateTranscript(Bool)
@@ -434,7 +434,7 @@ public func luminaVoiceMediaSettingsController(context: AccountContext) -> ViewC
     let signal = combineLatest(
         context.sharedContext.presentationData,
         context.sharedContext.accountManager.sharedData(keys: [ApplicationSpecificSharedDataKeys.luminaSettings]),
-        luminaSpeechModels() |> map { $0.downloaded + $0.sharedWithDictation } |> distinctUntilChanged
+        luminaSpeechModels() |> map { $0.ready } |> distinctUntilChanged
     )
     |> deliverOnMainQueue
     |> map { presentationData, sharedData, models -> (ItemListControllerState, (ItemListNodeState, Any)) in

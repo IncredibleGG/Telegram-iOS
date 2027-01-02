@@ -32,12 +32,23 @@ public func luminaSpeechDownloadErrorText(_ error: LuminaSpeechDownloadError) ->
     }
 }
 
+/// Two small files that go with every language: the identifier is the first thing a message needs, and no text is written
+/// without the voice activity model.
+private let luminaSpeechSharedModels = [LuminaSpeechManifest.languageIdentifier, LuminaSpeechManifest.voiceActivity]
+
 /// What the store has and is downloading, whoever asked for it: this list, or a message in a chat.
 struct LuminaSpeechModels {
     let downloaded: [LuminaSpeechModel]
     let sharedWithDictation: [LuminaSpeechModel]
+    /// Those of the two small files that aren't here. Until they are, no language can be used.
+    let missing: [LuminaSpeechModel]
     /// 0...1.
     let downloading: [LuminaSpeechModel: Double]
+
+    /// The languages that work offline.
+    var ready: [LuminaSpeechModel] {
+        return self.missing.isEmpty ? self.downloaded + self.sharedWithDictation : []
+    }
 }
 
 /// At once, and after every change.
@@ -49,6 +60,7 @@ func luminaSpeechModels() -> Signal<LuminaSpeechModels, NoError> {
             subscriber.putNext(LuminaSpeechModels(
                 downloaded: LuminaSpeechManifest.recognizers.filter { downloaded.contains($0) },
                 sharedWithDictation: LuminaSpeechManifest.recognizers.filter { !downloaded.contains($0) && store.isDownloaded($0) },
+                missing: luminaSpeechSharedModels.filter { !store.isDownloaded($0) },
                 downloading: store.downloads
             ))
         }
@@ -72,25 +84,25 @@ private final class LuminaSpeechDownloads {
     static let shared = LuminaSpeechDownloads()
 
     private var requests: [LuminaSpeechModel: LuminaSpeechModelStore.Request] = [:]
-    private var starting = Set<LuminaSpeechModel>()
-    private let startingPromise = ValuePromise<Set<LuminaSpeechModel>>([], ignoreRepeated: true)
+    private var progress: [LuminaSpeechModel: Double] = [:]
+    private let progressPromise = ValuePromise<[LuminaSpeechModel: Double]>([:], ignoreRepeated: true)
 
-    /// Those the store hasn't begun with, as it may be busy: the tap shows at once all the same.
-    var startingModels: Signal<Set<LuminaSpeechModel>, NoError> {
-        return self.startingPromise.get()
+    /// 0...1 of all that a language still needs, its own file or not. From the tap on, though the store may be busy and
+    /// not begin at once.
+    var started: Signal<[LuminaSpeechModel: Double], NoError> {
+        return self.progressPromise.get()
     }
 
     func start(_ model: LuminaSpeechModel, failed: @escaping (LuminaSpeechDownloadError) -> Void) {
         guard self.requests[model] == nil else {
             return
         }
-        self.setStarting(model, true)
-        // The voice activity model goes with every language, and the identifier is the first thing a message needs.
-        self.requests[model] = LuminaSpeech.store.ensure([model, LuminaSpeechManifest.languageIdentifier, LuminaSpeechManifest.voiceActivity], progress: { [weak self] _ in
-            self?.setStarting(model, false)
+        self.setProgress(model, 0.0)
+        self.requests[model] = LuminaSpeech.store.ensure([model] + luminaSpeechSharedModels, progress: { [weak self] progress in
+            self?.setProgress(model, progress)
         }, completion: { [weak self] result in
             self?.requests[model] = nil
-            self?.setStarting(model, false)
+            self?.setProgress(model, nil)
             if case let .failure(error) = result, error != .deleted, error != .stopped {
                 failed(error)
             }
@@ -101,17 +113,13 @@ private final class LuminaSpeechDownloads {
     /// next try.
     func cancel(_ model: LuminaSpeechModel) {
         self.requests.removeValue(forKey: model)?.cancel()
-        self.setStarting(model, false)
+        self.setProgress(model, nil)
         LuminaSpeech.store.stop([model])
     }
 
-    private func setStarting(_ model: LuminaSpeechModel, _ isStarting: Bool) {
-        if isStarting {
-            self.starting.insert(model)
-        } else {
-            self.starting.remove(model)
-        }
-        self.startingPromise.set(self.starting)
+    private func setProgress(_ model: LuminaSpeechModel, _ progress: Double?) {
+        self.progress[model] = progress
+        self.progressPromise.set(self.progress)
     }
 }
 
@@ -135,7 +143,9 @@ private enum LuminaSpeechLanguagesSection: Int32 {
 /// One model; some are for several languages.
 private struct LuminaSpeechLanguagesRow: Equatable {
     enum State: Equatable {
-        case available
+        /// `size`: of its own file, or of the small ones when only they are missing. `canBeDeleted`: its own is in our
+        /// folder.
+        case available(size: Int64, canBeDeleted: Bool)
         /// 0...1.
         case downloading(Double)
         case downloaded
@@ -227,12 +237,18 @@ private enum LuminaSpeechLanguagesEntry: ItemListNodeEntry {
             let status: String
             let button: (title: String, color: UIColor)?
             let action: (() -> Void)?
+            var longTapAction: (title: String, action: () -> Void)?
             switch row.state {
-            case .available:
-                status = dataSizeString(model.gzSize, formatting: DataSizeStringFormatting(strings: presentationData.strings, decimalSeparator: presentationData.dateTimeFormat.decimalSeparator))
+            case let .available(size, canBeDeleted):
+                status = dataSizeString(size, formatting: DataSizeStringFormatting(strings: presentationData.strings, decimalSeparator: presentationData.dateTimeFormat.decimalSeparator))
                 button = (LuminaL10n.tr("Download"), list.itemAccentColor)
                 action = {
                     arguments.download(model)
+                }
+                if canBeDeleted {
+                    longTapAction = (presentationData.strings.Common_Delete, {
+                        arguments.delete(model, row.title)
+                    })
                 }
             case let .downloading(progress):
                 status = String(format: LuminaL10n.tr("Downloading… %@"), "\(Int(progress * 100.0))%")
@@ -258,12 +274,12 @@ private enum LuminaSpeechLanguagesEntry: ItemListNodeEntry {
                 detail.append(NSAttributedString(string: " · ", font: detailFont, textColor: list.itemSecondaryTextColor))
                 detail.append(NSAttributedString(string: button.title, font: detailFont, textColor: button.color))
             }
-            return ItemListDisclosureItem(presentationData: presentationData, title: row.title, attributedTitle: NSAttributedString(string: row.title, font: Font.regular(presentationData.fontSize.itemListBaseFontSize), textColor: list.itemPrimaryTextColor), label: detail.string, attributedLabel: detail, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: action)
+            return ItemListDisclosureItem(presentationData: presentationData, title: row.title, attributedTitle: NSAttributedString(string: row.title, font: Font.regular(presentationData.fontSize.itemListBaseFontSize), textColor: list.itemPrimaryTextColor), label: detail.string, attributedLabel: detail, labelStyle: .multilineDetailText, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: action, longTapAction: longTapAction)
         }
     }
 }
 
-private func luminaSpeechLanguagesControllerEntries(presentationData: PresentationData, models: LuminaSpeechModels, starting: Set<LuminaSpeechModel>) -> [LuminaSpeechLanguagesEntry] {
+private func luminaSpeechLanguagesControllerEntries(presentationData: PresentationData, models: LuminaSpeechModels, started: [LuminaSpeechModel: Double]) -> [LuminaSpeechLanguagesEntry] {
     let languageCode = presentationData.strings.baseLanguageCode
     let locale = Locale(identifier: languageCode)
     let separator = languageCode.hasPrefix("zh") || languageCode.hasPrefix("ja") ? "、" : ", "
@@ -271,15 +287,17 @@ private func luminaSpeechLanguagesControllerEntries(presentationData: Presentati
         return lhs.compare(rhs, options: [.caseInsensitive], range: nil, locale: locale) == .orderedAscending
     }
     let rows = LuminaSpeechManifest.recognizers.map { model -> LuminaSpeechLanguagesRow in
+        let isDownloaded = models.downloaded.contains(model)
+        let isHere = isDownloaded || models.sharedWithDictation.contains(model)
         let state: LuminaSpeechLanguagesRow.State
-        if models.downloaded.contains(model) {
+        if isDownloaded && models.missing.isEmpty {
             state = .downloaded
-        } else if let value = models.downloading[model] ?? (starting.contains(model) ? 0.0 : nil) {
+        } else if let value = started[model] ?? models.downloading[model] {
             state = .downloading(value)
-        } else if models.sharedWithDictation.contains(model) {
+        } else if isHere && models.missing.isEmpty {
             state = .sharedWithDictation
         } else {
-            state = .available
+            state = .available(size: isHere ? models.missing.reduce(0) { $0 + $1.gzSize } : model.gzSize, canBeDeleted: isDownloaded)
         }
         let names = LuminaSpeechManifest.heardLabels(of: model).map { LuminaSpeechManifest.name(ofHeard: $0, interfaceLanguage: languageCode) }
         return LuminaSpeechLanguagesRow(model: model, title: names.sorted(by: precedes).joined(separator: separator), state: state)
@@ -333,11 +351,11 @@ func luminaSpeechLanguagesController(context: AccountContext) -> ViewController 
     let signal = combineLatest(queue: .mainQueue(),
         context.sharedContext.presentationData,
         luminaSpeechModels(),
-        LuminaSpeechDownloads.shared.startingModels
+        LuminaSpeechDownloads.shared.started
     )
-    |> map { presentationData, models, starting -> (ItemListControllerState, (ItemListNodeState, Any)) in
+    |> map { presentationData, models, started -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(LuminaL10n.tr("Languages")), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: luminaSpeechLanguagesControllerEntries(presentationData: presentationData, models: models, starting: starting), style: .blocks, animateChanges: true)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: luminaSpeechLanguagesControllerEntries(presentationData: presentationData, models: models, started: started), style: .blocks, animateChanges: true)
         return (controllerState, (listState, arguments))
     }
 
