@@ -9,6 +9,7 @@ import AccountContext
 import TranslateUI
 import NaturalLanguage
 import ChatInputDictationEngine
+import LuminaSpeechEngine
 import ChatMessageLocalTranscription
 
 // LuminaGram: voice-to-text. Writes what is said in a voice or round video message ENTIRELY ON THE DEVICE, and shows
@@ -153,8 +154,42 @@ public enum LuminaVoiceTranscription {
     // LuminaGram: the language the voice's author WRITES in, a hint at the one he speaks - read from his own recent
     // messages in this chat and recognised with NLLanguageRecognizer (the same detector chat translation uses); nil when
     // that isn't clear. Never the device's locale (which was the bug: an English device transcribed a Chinese note as
-    // English garbage). `includingOthers`: when his own don't say, those of the others on the same side of the chat.
-    static func writtenLanguage(context: AccountContext, message: Message, includingOthers: Bool) -> Signal<String?, NoError> {
+    // English garbage).
+
+    /// For Apple Speech, which has to be told a language. When his own messages don't say, those of the others on the same
+    /// side of the chat.
+    static func writtenLanguage(context: AccountContext, message: Message) -> Signal<String?, NoError> {
+        let detect: (String) -> String? = { text in
+            guard let best = detectedLanguages(of: text).max(by: { $0.value < $1.value }), best.value >= 0.65 else { // LuminaGram: confidence floor; low-confidence guesses defer to the UI language
+                return nil
+            }
+            return best.key.isEmpty || best.key == "und" ? nil : best.key
+        }
+        return self.recentTexts(context: context, message: message)
+        |> map { texts in
+            return detect(texts(true)) ?? detect(texts(false))
+        }
+    }
+
+    /// For the engine that hears which language is spoken, as it calls it: only what he himself has written, and only when
+    /// that is sure. See `LuminaSpeechLanguageChoice`.
+    static func authorLanguage(context: AccountContext, message: Message) -> Signal<String?, NoError> {
+        return self.recentTexts(context: context, message: message)
+        |> map { texts in
+            return LuminaSpeechLanguageChoice.textLanguage(of: texts(true), probabilities: detectedLanguages(of:))
+        }
+    }
+
+    private static func detectedLanguages(of text: String) -> [String: Double] {
+        guard !text.isEmpty else {
+            return [:]
+        }
+        return Dictionary(uniqueKeysWithValues: luminaDetectLanguageHypotheses(text, maximum: 4).map { ($0.key.rawValue, $0.value) })
+    }
+
+    /// What was written in the chat lately, the newest first: by the author of `message` alone (`true`), or by everybody on
+    /// his side of the chat.
+    private static func recentTexts(context: AccountContext, message: Message) -> Signal<(Bool) -> String, NoError> {
         let accountPeerId = context.account.peerId
         let voiceAuthorId = message.author?.id
         let voiceIncoming = message.effectivelyIncoming(accountPeerId)
@@ -166,12 +201,12 @@ public enum LuminaVoiceTranscription {
             fixedCombinedReadStates: nil)
         |> take(1)
         |> deliverOnMainQueue
-        |> map { view, _, _ -> String? in
+        |> map { view, _, _ -> (Bool) -> String in
             let messages = view.entries.map(\.message)
-            // pass 0 (authorOnly): the voice author's own recent messages - the strongest signal.
-            // pass 1: others on the SAME side of the chat only (never the opposite side), so a
+            // authorOnly: the voice author's own recent messages - the strongest signal.
+            // Otherwise others on the SAME side of the chat only (never the opposite side), so a
             // peer's voice is never hinted with the local user's own writing, and vice versa.
-            let detect: (Bool) -> String? = { authorOnly in
+            return { authorOnly in
                 var buffer = ""
                 for m in messages.reversed() {
                     if m.id == message.id {
@@ -198,19 +233,8 @@ public enum LuminaVoiceTranscription {
                         break
                     }
                 }
-                if buffer.isEmpty {
-                    return nil
-                }
-                let hypotheses = luminaDetectLanguageHypotheses(buffer, maximum: 4)
-                if let best = hypotheses.sorted(by: { $0.value > $1.value }).first, best.value >= 0.65 { // LuminaGram: confidence floor; low-confidence guesses defer to the UI language
-                    let code = best.key.rawValue
-                    if !code.isEmpty && code != "und" {
-                        return code
-                    }
-                }
-                return nil
+                return buffer
             }
-            return detect(true) ?? (includingOthers ? detect(false) : nil)
         }
     }
 

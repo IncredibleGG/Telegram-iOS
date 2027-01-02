@@ -76,6 +76,53 @@ final class LuminaSpeechLanguageChoiceTests: XCTestCase {
     }
 
     /// A language without a name isn't chosen, however clearly it is heard. But it is known that there is one.
+    func testWhatTheSenderWritesIn() {
+        let english = "see you tomorrow at the station"
+        let all: (String) -> [String: Double] = { _ in ["en": 0.9, "de": 0.1] }
+        XCTAssertEqual(LuminaSpeechLanguageChoice.textLanguage(of: english, probabilities: all), "en")
+        // Too little of it.
+        XCTAssertNil(LuminaSpeechLanguageChoice.textLanguage(of: "see you tomorrow at ten", probabilities: all))
+        XCTAssertEqual(LuminaSpeechLanguageChoice.textLanguage(of: "see you tomorrow at ten.", probabilities: all), "en")
+        // Not sure enough, or not known at all.
+        XCTAssertNil(LuminaSpeechLanguageChoice.textLanguage(of: english, probabilities: { _ in ["en": 0.64, "de": 0.36] }))
+        XCTAssertNil(LuminaSpeechLanguageChoice.textLanguage(of: english, probabilities: { _ in ["und": 1.0] }))
+        XCTAssertNil(LuminaSpeechLanguageChoice.textLanguage(of: english, probabilities: { _ in [:] }))
+        // One half says something else.
+        for half in ["see", "station"] {
+            XCTAssertNil(LuminaSpeechLanguageChoice.textLanguage(of: english, probabilities: { $0.contains(half) && $0 != english ? ["de": 0.9] : ["en": 0.9] }))
+        }
+        // As the engine calls it, and both ways of writing Chinese together.
+        XCTAssertEqual(LuminaSpeechLanguageChoice.textLanguage(of: "vi ses i morgen på stasjonen", probabilities: { _ in ["nb": 0.8] }), "no")
+        XCTAssertEqual(LuminaSpeechLanguageChoice.textLanguage(of: "明天早上在車站門口等你", probabilities: { _ in ["zh-Hant": 0.5, "zh-Hans": 0.4, "ja": 0.1] }), "zh")
+    }
+
+    func testWrittenCantonese() {
+        let chinese: (String) -> [String: Double] = { _ in ["zh-Hant": 0.95] }
+        for text in ["我今日唔得閒，你幫我攞啲嘢返嚟", "佢哋喺度等緊你，ok?", "系咁先，听日见，冇问题"] {
+            XCTAssertEqual(LuminaSpeechLanguageChoice.textLanguage(of: text, probabilities: chinese), "yue", text)
+        }
+        for text in ["我今天没有时间，你帮我拿点东西回来", "我今天沒有時間，你幫我拿點東西回來", "唔，好的，明天见，路上小心"] {
+            XCTAssertEqual(LuminaSpeechLanguageChoice.textLanguage(of: text, probabilities: chinese), "zh", text)
+        }
+        // Who mixes both writes Chinese, whichever half has the Cantonese.
+        let mandarin = "我今天沒有時間，你幫我拿點東西回來"
+        for text in [mandarin + "。唔該晒你哋", "唔該晒你哋。" + mandarin] {
+            XCTAssertEqual(LuminaSpeechLanguageChoice.textLanguage(of: text, probabilities: chinese), "yue", text)
+        }
+        // Only if it is Chinese at all.
+        XCTAssertEqual(LuminaSpeechLanguageChoice.textLanguage(of: "唔唔 see you tomorrow at ten", probabilities: { _ in ["en": 0.9] }), "en")
+        // Two of them, and one of 25.
+        XCTAssertTrue(LuminaSpeechLanguageChoice.isCantonese("唔唔" + String(repeating: "好", count: 48)))
+        XCTAssertFalse(LuminaSpeechLanguageChoice.isCantonese("唔唔" + String(repeating: "好", count: 49)))
+        for character in "嘅咗喺唔佢哋冇啲嚟嗰咁嘢噉" {
+            XCTAssertFalse(LuminaSpeechLanguageChoice.isCantonese(String(character)))
+            XCTAssertTrue(LuminaSpeechLanguageChoice.isCantonese(String(repeating: character, count: 2)))
+        }
+        for text in ["", "see you tomorrow", "今日は時間がありません。明日また来ます。"] {
+            XCTAssertFalse(LuminaSpeechLanguageChoice.isCantonese(text), text)
+        }
+    }
+
     func testALanguageWithoutAName() {
         let heard: [(probabilities: [String: Double], isOther: Bool)] = [
             (["other": 0.9, "en": 0.05], true),

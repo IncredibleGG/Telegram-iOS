@@ -414,16 +414,18 @@ final class LuminaTranscriber {
             completion(choose(nil).language)
             return
         }
-        job.lookup.set((self.writtenLanguage(job, includingOthers: false)).start(next: { code in
+        job.lookup.set((LuminaVoiceTranscription.authorLanguage(context: job.context, message: job.message._asMessage())
+        |> timeout(5.0, queue: Queue.mainQueue(), alternate: .single(nil))
+        |> deliverOnMainQueue).start(next: { language in
             guard !ticket.isCancelled else {
                 return
             }
-            completion(choose(code.map { LuminaSpeechManifest.heardLabel(forLanguageCode: $0) }).language)
+            completion(choose(language).language)
         }))
     }
 
-    private func writtenLanguage(_ job: Job, includingOthers: Bool) -> Signal<String?, NoError> {
-        return LuminaVoiceTranscription.writtenLanguage(context: job.context, message: job.message._asMessage(), includingOthers: includingOthers)
+    private func writtenLanguage(_ job: Job) -> Signal<String?, NoError> {
+        return LuminaVoiceTranscription.writtenLanguage(context: job.context, message: job.message._asMessage())
         |> timeout(5.0, queue: Queue.mainQueue(), alternate: .single(nil))
         |> deliverOnMainQueue
     }
@@ -535,7 +537,7 @@ final class LuminaTranscriber {
     /// which one is spoken.
     private func writeWithAppleSpeech(_ job: Job, _ samples: [Float], ticket: LuminaSpeechRecognizer.Ticket) {
         let interfaceLanguage = LuminaVoiceTranscription.interfaceLanguage(context: job.context)
-        job.lookup.set(self.writtenLanguage(job, includingOthers: true).start(next: { [weak self, weak job] language in
+        job.lookup.set(self.writtenLanguage(job).start(next: { [weak self, weak job] language in
             guard let self, let job, !ticket.isCancelled else {
                 return
             }
@@ -582,7 +584,7 @@ final class LuminaTranscriber {
         let interfaceLanguage = LuminaVoiceTranscription.interfaceLanguage(context: job.context)
         // One lookup for both: the permission may answer while it is being started, and another one that is set from there
         // would be replaced by it.
-        job.lookup.set((combineLatest(LuminaAppleSpeech.isPermitted(asking: !job.isAutomatic), self.writtenLanguage(job, includingOthers: true))
+        job.lookup.set((combineLatest(LuminaAppleSpeech.isPermitted(asking: !job.isAutomatic), self.writtenLanguage(job))
         |> deliverOnMainQueue).start(next: { [weak self, weak job] isPermitted, language in
             guard let self, let job, !ticket.isCancelled else {
                 return

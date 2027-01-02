@@ -158,6 +158,55 @@ public enum LuminaSpeechLanguageChoice {
         return probabilities.filter { !tried.contains($0.key) }
     }
 
+    // MARK: - What the sender writes in
+
+    /// How much of it is enough to tell, in UTF-8: a fair measure of how much a text says in any script.
+    private static let enoughBytes = 24
+    /// How sure what tells the languages of texts apart has to be.
+    private static let requiredTextProbability = 0.65
+    /// Characters of written Cantonese that Mandarin does without. What tells the languages of texts apart knows only one
+    /// Chinese, and somebody who writes these speaks Cantonese.
+    private static let cantonese = Set("嘅咗喺唔佢哋冇啲嚟嗰咁嘢噉".unicodeScalars)
+
+    /// `textLanguage` for somebody who has written `text` in this chat, or nil. A wrong hint does more harm than none: there
+    /// has to be enough of it, and both halves of it have to be in the same language as the whole. `probabilities`: of the
+    /// languages a text may be in, by their codes.
+    public static func textLanguage(of text: String, probabilities: (String) -> [String: Double]) -> String? {
+        guard text.utf8.count >= LuminaSpeechLanguageChoice.enoughBytes else {
+            return nil
+        }
+        func label(_ text: String) -> String? {
+            // Both ways of writing Chinese are one language here.
+            var labels: [String: Double] = [:]
+            for (code, probability) in probabilities(text) where code != "und" {
+                labels[LuminaSpeechManifest.heardLabel(forLanguageCode: code), default: 0.0] += probability
+            }
+            guard let likeliest = labels.max(by: { $0.value < $1.value }), !likeliest.key.isEmpty, likeliest.value >= LuminaSpeechLanguageChoice.requiredTextProbability else {
+                return nil
+            }
+            return likeliest.key
+        }
+        let half = text.count / 2
+        guard let language = label(text), label(String(text.prefix(half))) == language, label(String(text.dropFirst(half))) == language else {
+            return nil
+        }
+        // Who mixes Mandarin and Cantonese still writes Chinese: the whole text says which.
+        return language == "zh" && LuminaSpeechLanguageChoice.isCantonese(text) ? "yue" : language
+    }
+
+    /// Whether Chinese text is written the way Cantonese is spoken.
+    public static func isCantonese(_ text: String) -> Bool {
+        var cantonese = 0
+        var all = 0
+        for character in text.unicodeScalars where character.properties.isIdeographic {
+            all += 1
+            if LuminaSpeechLanguageChoice.cantonese.contains(character) {
+                cantonese += 1
+            }
+        }
+        return cantonese >= 2 && cantonese * 25 >= all
+    }
+
     /// Whether that is why nothing was chosen: a language is heard, and it is none of those tinylid has a name for.
     /// Another engine may still understand it.
     public static func isOtherLanguage(probabilities: [String: Double]) -> Bool {
