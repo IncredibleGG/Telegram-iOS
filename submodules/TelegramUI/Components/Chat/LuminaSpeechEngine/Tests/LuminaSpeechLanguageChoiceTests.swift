@@ -3,20 +3,43 @@ import XCTest
 import LuminaSpeechEngine
 
 final class LuminaSpeechLanguageChoiceTests: XCTestCase {
-    /// The vectors all three LuminaGram apps have to answer alike.
+    /// The vectors all three LuminaGram apps have to answer alike, in whatever order the languages come.
     func testTheSharedVectors() throws {
         let vectors = try XCTUnwrap(try TestFiles.json("lang-choice-vectors.json")["vectors"] as? [[String: Any]])
-        XCTAssertEqual(vectors.count, 249)
+        XCTAssertEqual(vectors.count, 403)
         for (index, vector) in vectors.enumerated() {
-            let choice = LuminaSpeechLanguageChoice.choose(
-                speechSeconds: try XCTUnwrap(vector["sec"] as? Double),
-                probabilities: try XCTUnwrap(vector["probs"] as? [String: Double]),
-                textLanguage: vector["text"] as? String,
-                interfaceLanguage: vector["ui"] as? String,
-                downloadedLanguages: Set(try XCTUnwrap(vector["downloaded"] as? [String]))
-            )
-            XCTAssertEqual(choice.language, vector["expect"] as? String, "vector \(index): \(vector)")
-            XCTAssertEqual(choice.how.rawValue, vector["how"] as? String, "vector \(index): \(vector)")
+            let speechSeconds = try XCTUnwrap(vector["sec"] as? Double)
+            let downloadedLanguages = Set(try XCTUnwrap(vector["downloaded"] as? [String]))
+            for probabilities in self.inOtherOrders(try XCTUnwrap(vector["probs"] as? [String: Double])) {
+                let choose: (String?) -> LuminaSpeechLanguageChoice.Choice = { textLanguage in
+                    return LuminaSpeechLanguageChoice.choose(speechSeconds: speechSeconds, probabilities: probabilities, textLanguage: textLanguage, interfaceLanguage: vector["ui"] as? String, downloadedLanguages: downloadedLanguages)
+                }
+                let choice = choose(vector["text"] as? String)
+                XCTAssertEqual(choice.language, vector["expect"] as? String, "vector \(index): \(vector)")
+                XCTAssertEqual(choice.how.rawValue, vector["how"] as? String, "vector \(index): \(vector)")
+                if LuminaSpeechLanguageChoice.isBeyondDoubt(probabilities: probabilities) {
+                    // What the sender writes isn't looked up then.
+                    XCTAssertEqual(choose(nil), choice, "vector \(index): \(vector)")
+                }
+            }
+        }
+    }
+
+    /// A dictionary has its keys in another order when it has another size.
+    private func inOtherOrders(_ probabilities: [String: Double]) -> [[String: Double]] {
+        return (0 ..< 8).map { size in
+            var result = [String: Double](minimumCapacity: 8 << size)
+            for (language, probability) in probabilities {
+                result[language] = probability
+            }
+            return result
+        }
+    }
+
+    /// Nor does it depend on the order which of two it is that are heard alike.
+    func testATie() {
+        for probabilities in self.inOtherOrders(["fr": 0.45, "en": 0.45, "sk": 0.05, "cs": 0.05]) {
+            XCTAssertEqual(LuminaSpeechLanguageChoice.choose(speechSeconds: 6.0, probabilities: probabilities, textLanguage: nil, interfaceLanguage: nil, downloadedLanguages: []), LuminaSpeechLanguageChoice.Choice(language: "en", how: .weighed))
         }
     }
 
@@ -35,6 +58,13 @@ final class LuminaSpeechLanguageChoiceTests: XCTestCase {
     func testNothingHeard() {
         XCTAssertEqual(LuminaSpeechLanguageChoice.choose(speechSeconds: 1.0, probabilities: [:], textLanguage: nil, interfaceLanguage: "en", downloadedLanguages: ["en"]), LuminaSpeechLanguageChoice.Choice(language: nil, how: .unknown))
         XCTAssertEqual(LuminaSpeechLanguageChoice.choose(speechSeconds: 1.0, probabilities: ["other": 1.0], textLanguage: "zh", interfaceLanguage: "en", downloadedLanguages: []), LuminaSpeechLanguageChoice.Choice(language: "zh", how: .text))
+    }
+
+    /// The sender's language is looked up unless one is heard so clearly that it can't matter.
+    func testWhatIsBeyondDoubt() {
+        for (probabilities, isBeyondDoubt) in [(["zh": 0.90, "yue": 0.02], true), (["zh": 0.89, "yue": 0.1], false), (["other": 0.95, "en": 0.02], false), ([:], false)] as [([String: Double], Bool)] {
+            XCTAssertEqual(LuminaSpeechLanguageChoice.isBeyondDoubt(probabilities: probabilities), isBeyondDoubt, "\(probabilities)")
+        }
     }
 
     /// A language without a name isn't chosen, however clearly it is heard. But it is known that there is one.

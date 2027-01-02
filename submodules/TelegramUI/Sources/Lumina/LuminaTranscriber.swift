@@ -391,9 +391,8 @@ final class LuminaTranscriber {
         let choose: (String?) -> LuminaSpeechLanguageChoice.Choice = { textLanguage in
             return LuminaSpeechLanguageChoice.choose(speechSeconds: heard.speechSeconds, probabilities: heard.probabilities, textLanguage: textLanguage, interfaceLanguage: interfaceLanguage, downloadedLanguages: LuminaSpeech.store.downloadedLanguages)
         }
-        let byEar = choose(nil)
-        if byEar.how == .direct {
-            completion(byEar.language)
+        if LuminaSpeechLanguageChoice.isBeyondDoubt(probabilities: heard.probabilities) {
+            completion(choose(nil).language)
             return
         }
         job.lookup.set((self.writtenLanguage(job, includingOthers: false)).start(next: { code in
