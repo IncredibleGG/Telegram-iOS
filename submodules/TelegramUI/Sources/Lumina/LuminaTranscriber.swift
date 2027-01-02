@@ -118,6 +118,8 @@ final class LuminaTranscriber {
     private var dictationDisposable: Disposable?
     private var settingsDisposable: Disposable?
     private var accountsDisposable: Disposable?
+    /// Those that are logged in. Nil until they are known: on a cold start a chat may be on the screen before that.
+    private var accountPeerIds: Set<EnginePeer.Id>?
     private var observers: [NSObjectProtocol] = []
 
     /// The model the user is being asked about, and the question itself.
@@ -199,6 +201,11 @@ final class LuminaTranscriber {
             |> deliverOnMainQueue).startStrict(next: { [weak self] _, accounts, _ in
                 self?.accountsChanged(Set(accounts.map { $0.1.account.peerId }))
             })
+        }
+        if let accountPeerIds = self.accountPeerIds, !accountPeerIds.contains(job.key.accountPeerId) {
+            // It was logged out, and its chat is on the screen for a moment longer: nothing would end this one.
+            self.triedAutomatically[job.key] = nil
+            return
         }
         self.jobs[job.key] = job
         self.setStage(job, .fetching)
@@ -688,6 +695,7 @@ final class LuminaTranscriber {
     /// A job holds its account: without this, one of an account that was logged out would go on downloading and writing,
     /// and have its text translated.
     private func accountsChanged(_ peerIds: Set<EnginePeer.Id>) {
+        self.accountPeerIds = peerIds
         self.end(self.jobs.values.filter { !peerIds.contains($0.key.accountPeerId) })
         self.triedAutomatically = self.triedAutomatically.filter { peerIds.contains($0.key.accountPeerId) }
     }
