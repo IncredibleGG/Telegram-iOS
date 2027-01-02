@@ -65,11 +65,11 @@ public enum LuminaSpeechLanguageChoice {
     private static let textWeightAmongClose = 64.0
 
     /// Which of some close languages it is, if the sender writes in one of them. The ear can hardly tell them apart, but the
-    /// sender has. Not even people can tell Malay from Indonesian by a few words, so that is up to them. Anything else can
-    /// still be clear enough: many write Ukrainian and speak Russian, and with the wrong one of the two a recognizer writes
-    /// nonsense.
+    /// sender has. Not even people can tell Malay from Indonesian by a few words, and Bosnian, Croatian and Serbian, or Hindi
+    /// and Urdu, are spoken alike and written in different scripts. So that is up to them. Anything else can still be clear
+    /// enough: many write Ukrainian and speak Russian, and with the wrong one of the two a recognizer writes nonsense.
     private static func language(among languages: [String], heard: [(key: String, value: Double)], textLanguage: String) -> String {
-        guard !languages.contains("id") else {
+        if ["id", "bs", "hi"].contains(where: { languages.contains($0) }) {
             return textLanguage
         }
         let score: ((key: String, value: Double)) -> Double = { entry in

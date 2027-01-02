@@ -392,7 +392,7 @@
 {"sec": 1, "probs": {"ru": 0.84, "uk": 0.014}, "text": "uk", "ui": null, "downloaded": [], "expect": "uk", "how": "direct", "note": "on one second as well: the sum is enough, and it is Ukrainian"},
 {"sec": 8, "probs": {"cs": 0.5, "sk": 0.007}, "text": "sk", "ui": null, "downloaded": [], "expect": "cs", "how": "weighed", "note": "Czech of somebody who writes Slovak"},
 {"sec": 8, "probs": {"da": 0.3, "no": 0.25}, "text": "no", "ui": "da", "downloaded": ["da"], "expect": "no", "how": "weighed", "note": "what the sender writes, and not the app or the pack"},
-{"sec": 8, "probs": {"bs": 0.25, "hr": 0.15, "sr": 0.003}, "text": "sr", "ui": null, "downloaded": [], "expect": "bs", "how": "weighed", "note": "three of them: the likeliest of the others"},
+{"sec": 8, "probs": {"bs": 0.25, "hr": 0.15, "sr": 0.003}, "text": "sr", "ui": null, "downloaded": [], "expect": "sr", "how": "weighed", "note": "three of them: what the sender writes, however little of it was heard"},
 {"sec": 8, "probs": {"bs": 0.25, "hr": 0.15, "sr": 0.005}, "text": "sr", "ui": null, "downloaded": [], "expect": "sr", "how": "weighed", "note": "three of them: what the sender writes"},
 {"sec": 8, "probs": {"id": 0.58, "ms": 0.001}, "text": "ms", "ui": null, "downloaded": [], "expect": "ms", "how": "weighed", "note": "between Malay and Indonesian the sender decides"},
 {"sec": 8, "probs": {"id": 0.58}, "text": "ms", "ui": null, "downloaded": [], "expect": "ms", "how": "weighed", "note": "between Malay and Indonesian the sender decides"},
