@@ -27,6 +27,11 @@ public enum LuminaSpeechParts {
         return startsWithSound ? sampleRate * 160 / 1000 : 0
     }
 
+    /// `part` after that much silence. A whole recording that needs none isn't copied: ten minutes of it are 40 MB.
+    public static func samples(of part: ArraySlice<Float>, after silence: Int) -> [Float] {
+        return silence == 0 ? Array(part) : [Float](repeating: 0.0, count: silence) + part
+    }
+
     /// The middle of the quietest half second; always after `from` and not after `to`.
     private static func quietest(in samples: [Float], from: Int, to: Int, sampleRate: Int) -> Int {
         let frame = max(1, sampleRate / 20)

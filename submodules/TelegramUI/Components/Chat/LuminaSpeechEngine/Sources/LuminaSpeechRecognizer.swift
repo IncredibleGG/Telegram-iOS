@@ -116,7 +116,7 @@ public final class LuminaSpeechRecognizer {
             var percent = -1
             for range in LuminaSpeechParts.ranges(of: samples, sampleRate: LuminaSpeechRecognizer.sampleRate, longest: self.longestPart) {
                 let silence = LuminaSpeechParts.leadingSilence(before: samples[range], sampleRate: LuminaSpeechRecognizer.sampleRate)
-                guard let file = TinyASRFile(models: models, samples: [Float](repeating: 0.0, count: silence) + samples[range], languages: [label], beam: LuminaSpeechRecognizer.readings, preferredCodes: [label: pack.code]) else {
+                guard let file = TinyASRFile(models: models, samples: LuminaSpeechParts.samples(of: samples[range], after: silence), languages: [label], beam: LuminaSpeechRecognizer.readings, preferredCodes: [label: pack.code]) else {
                     throw Failure.refused("\(pack.model.name) has no \(pack.code)")
                 }
                 let partStart = Double(range.lowerBound) / Double(LuminaSpeechRecognizer.sampleRate)

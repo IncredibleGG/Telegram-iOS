@@ -164,6 +164,16 @@ final class LuminaSpeechRecognizerTests: XCTestCase {
         XCTAssertEqual(silence(samples[...]), 2560)
     }
 
+    /// What the library gets of a part. A whole recording isn't copied for it, unless silence is put before it.
+    func testTheSamplesOfAPart() {
+        let samples = (0 ..< 1000).map { Float($0) / 1000.0 }
+        XCTAssertEqual(LuminaSpeechParts.samples(of: samples[998...], after: 2), [0.0, 0.0, 0.998, 0.999])
+        XCTAssertEqual(LuminaSpeechParts.samples(of: samples[998...], after: 0), [0.998, 0.999])
+        XCTAssertEqual(LuminaSpeechParts.samples(of: samples[...], after: 2), [0.0, 0.0] + samples)
+        let address: ([Float]) -> UnsafeRawPointer? = { $0.withUnsafeBytes { $0.baseAddress } }
+        XCTAssertEqual(address(LuminaSpeechParts.samples(of: samples[...], after: 0)), address(samples))
+    }
+
     /// For a second choice: the language that was tried is gone. After too little speech there is none.
     func testWhatIsLeftForASecondChoice() throws {
         let recognizer = LuminaSpeechRecognizer(store: self.store)
