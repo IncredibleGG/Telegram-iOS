@@ -20,6 +20,13 @@ public enum LuminaSpeechParts {
         return ranges
     }
 
+    /// How many samples of silence `part` needs before it: when it starts in the middle of a word, the library loses that
+    /// word, or writes one that wasn't said, unless there is some. The same rule as in our Android and desktop apps.
+    public static func leadingSilence(before part: ArraySlice<Float>, sampleRate: Int) -> Int {
+        let startsWithSound = part.prefix(sampleRate * 20 / 1000).contains(where: { abs($0) >= 400.0 / 32768.0 })
+        return startsWithSound ? sampleRate * 160 / 1000 : 0
+    }
+
     /// The middle of the quietest half second; always after `from` and not after `to`.
     private static func quietest(in samples: [Float], from: Int, to: Int, sampleRate: Int) -> Int {
         let frame = max(1, sampleRate / 20)

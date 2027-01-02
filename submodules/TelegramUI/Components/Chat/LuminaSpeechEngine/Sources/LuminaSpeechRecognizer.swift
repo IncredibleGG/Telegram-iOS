@@ -110,16 +110,19 @@ public final class LuminaSpeechRecognizer {
             var words: [TinyASRWord] = []
             var percent = -1
             for range in LuminaSpeechParts.ranges(of: samples, sampleRate: LuminaSpeechRecognizer.sampleRate, longest: self.longestPart) {
-                guard let file = TinyASRFile(models: models, samples: Array(samples[range]), languages: [label], beam: DictationDeviceCapability.beamWidth, preferredCodes: [label: pack.code]) else {
+                let silence = LuminaSpeechParts.leadingSilence(before: samples[range], sampleRate: LuminaSpeechRecognizer.sampleRate)
+                guard let file = TinyASRFile(models: models, samples: [Float](repeating: 0.0, count: silence) + samples[range], languages: [label], beam: DictationDeviceCapability.beamWidth, preferredCodes: [label: pack.code]) else {
                     throw Failure.refused("\(pack.model.name) has no \(pack.code)")
                 }
-                let offset = Double(range.lowerBound) / Double(LuminaSpeechRecognizer.sampleRate)
+                let partStart = Double(range.lowerBound) / Double(LuminaSpeechRecognizer.sampleRate)
+                // That silence isn't in the recording, and the words' times are the recording's.
+                let offset = Double(range.lowerBound - silence) / Double(LuminaSpeechRecognizer.sampleRate)
                 while !ticket.isCancelled, let piece = file.next() {
                     for word in piece where !word.text.isEmpty {
                         // The library says nothing about a window's first word: a long Chinese message would get a space
                         // every 30 seconds.
                         let joinsPrevious = word.joinsPrevious || (words.last.map { LuminaTextSpacing.joins(word.text, after: $0.text) } ?? false)
-                        words.append(TinyASRWord(text: word.text, start: word.start + offset, end: word.end + offset, joinsPrevious: joinsPrevious))
+                        words.append(TinyASRWord(text: word.text, start: max(partStart, word.start + offset), end: max(partStart, word.end + offset), joinsPrevious: joinsPrevious))
                     }
                     let done = (Double(range.lowerBound) + Double(min(max(file.progress, 0.0), 1.0)) * Double(range.count)) / Double(samples.count)
                     let donePercent = Int(done * 100.0)

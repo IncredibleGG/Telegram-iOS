@@ -56,6 +56,7 @@ final class LuminaSpeechRecognizerTests: XCTestCase {
 
     private func write(_ samples: [Float], pack: LuminaSpeechPack, with recognizer: LuminaSpeechRecognizer) throws -> (words: [TinyASRWord], progress: [Double]) {
         try self.get(pack.model)
+        try self.get(LuminaSpeechManifest.voiceActivity)
         let done = self.expectation(description: "written")
         var words: Result<[TinyASRWord], LuminaSpeechRecognizer.Failure>?
         var progress: [Double] = []
@@ -127,6 +128,40 @@ final class LuminaSpeechRecognizerTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(twice.last).end, try XCTUnwrap(once.last).end + Double(clip.count + pause.count) / second, accuracy: 0.5)
         XCTAssertEqual(progress, progress.sorted())
         XCTAssertEqual(progress.last, 1.0)
+    }
+
+    /// A recording that starts in the middle of its first word still has it, and its words have the times of the recording.
+    func testStartingInTheMiddleOfAWord() throws {
+        let recognizer = LuminaSpeechRecognizer(store: self.store)
+        let pack = try XCTUnwrap(LuminaSpeechManifest.pack(forHeard: "ru", traditionalChinese: false))
+        let clip = try TestFiles.clip("ru")
+        let cut = Array(clip.dropFirst(6200))
+        let words = try self.write(cut, pack: pack, with: recognizer).words
+        XCTAssertEqual(self.letters(TinyASRWord.joinedText(words)), self.letters(TinyASRWord.joinedText(try self.write(clip, pack: pack, with: recognizer).words)))
+        // The silence is put before it, so this recording needs none.
+        let silence = [Float](repeating: 0.0, count: LuminaSpeechParts.leadingSilence(before: cut[...], sampleRate: LuminaSpeechRecognizer.sampleRate))
+        let padded = try self.write(silence + cut, pack: pack, with: recognizer).words
+        XCTAssertEqual(words.map(\.text), padded.map(\.text))
+        for (word, paddedWord) in zip(words, padded) {
+            XCTAssertEqual(word.start, max(0.0, paddedWord.start - 0.16), accuracy: 0.001)
+            XCTAssertEqual(word.end, max(0.0, paddedWord.end - 0.16), accuracy: 0.001)
+        }
+    }
+
+    /// Where it is put: the same in all three LuminaGram apps.
+    func testTheSilenceBeforeARecording() {
+        var samples = [Float](repeating: 0.0, count: 1000)
+        let silence: (ArraySlice<Float>) -> Int = { LuminaSpeechParts.leadingSilence(before: $0, sampleRate: 16000) }
+        XCTAssertEqual(silence(samples[...]), 0)
+        XCTAssertEqual(silence([]), 0)
+        samples[320] = 0.5
+        XCTAssertEqual(silence(samples[...]), 0)
+        // A later part of the recording has a beginning of its own.
+        XCTAssertEqual(silence(samples[1...]), 2560)
+        samples[319] = -399.0 / 32768.0
+        XCTAssertEqual(silence(samples[...]), 0)
+        samples[319] = -400.0 / 32768.0
+        XCTAssertEqual(silence(samples[...]), 2560)
     }
 
     /// For a second choice: the language that was tried is gone. After too little speech there is none.
