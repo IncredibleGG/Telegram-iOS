@@ -167,6 +167,25 @@ public enum LuminaSpeechLanguageChoice {
     /// Characters of written Cantonese that Mandarin does without. What tells the languages of texts apart knows only one
     /// Chinese, and somebody who writes these speaks Cantonese.
     private static let cantonese = Set("嘅咗喺唔佢哋冇啲嚟嗰咁嘢噉".unicodeScalars)
+    /// Words that are common in one of these two languages and hardly ever used in the other one. The system takes every
+    /// Malay text for Indonesian.
+    private static let malayWords: Set<String> = [
+        "akaun", "aktiviti", "awak", "baharu", "bahawa", "berbeza", "beza", "bilik", "cakap", "cuba", "dihantar",
+        "diorang", "disember", "emel", "encik", "esok", "filem", "hantar", "iaitu", "isnin", "je", "jom", "julai",
+        "jumaat", "kasut", "kat", "kenderaan", "kerana", "khamis", "kitorang", "korang", "kualiti", "lapan", "mahu",
+        "maklumat", "menghantar", "mesej", "mesyuarat", "minit", "muzik", "nak", "ogos", "pautan", "perbezaan",
+        "perkhidmatan", "polis", "sahaja", "saiz", "seluar", "sembang", "sikit", "sila", "syarikat", "takde", "telefon",
+        "televisyen", "tengok", "tetapan", "universiti"
+    ]
+    private static let indonesianWords: Set<String> = [
+        "agustus", "aja", "aktivitas", "akun", "ayo", "bahwa", "banget", "beda", "bener", "berbeda", "besok", "bikin",
+        "bisa", "cewek", "coba", "cowok", "deh", "delapan", "desember", "doang", "dokter", "dong", "emang", "engga",
+        "enggak", "ga", "gak", "gimana", "grup", "gue", "gw", "juli", "jumat", "juni", "kagak", "kalian", "kalo",
+        "kamis", "kantor", "kapan", "karena", "karna", "kayak", "kemarin", "kendaraan", "ketemu", "kok", "kualitas",
+        "makasih", "mencoba", "menit", "mobil", "musik", "ngga", "nggak", "ngomong", "nonton", "obrolan", "pengen",
+        "perbedaan", "perusahaan", "polisi", "pria", "senin", "sih", "tautan", "telepon", "telpon", "temen", "uang",
+        "udah", "universitas", "yaitu"
+    ]
 
     /// `textLanguage` for somebody who has written `text` in this chat, or nil. A wrong hint does more harm than none: there
     /// has to be enough of it, and both halves of it have to be in the same language as the whole. `probabilities`: of the
@@ -176,10 +195,11 @@ public enum LuminaSpeechLanguageChoice {
             return nil
         }
         func label(_ text: String) -> String? {
-            // Both ways of writing Chinese are one language here.
+            // Both ways of writing Chinese are one language here, and so are Malay and Indonesian.
             var labels: [String: Double] = [:]
             for (code, probability) in probabilities(text) where code != "und" {
-                labels[LuminaSpeechManifest.heardLabel(forLanguageCode: code), default: 0.0] += probability
+                let label = LuminaSpeechManifest.heardLabel(forLanguageCode: code)
+                labels[label == "ms" ? "id" : label, default: 0.0] += probability
             }
             guard let likeliest = labels.max(by: { $0.value < $1.value }), !likeliest.key.isEmpty, likeliest.value >= LuminaSpeechLanguageChoice.requiredTextProbability else {
                 return nil
@@ -191,7 +211,29 @@ public enum LuminaSpeechLanguageChoice {
             return nil
         }
         // Who mixes Mandarin and Cantonese still writes Chinese: the whole text says which.
-        return language == "zh" && LuminaSpeechLanguageChoice.isCantonese(text) ? "yue" : language
+        switch language {
+        case "zh":
+            return LuminaSpeechLanguageChoice.isCantonese(text) ? "yue" : language
+        case "id":
+            return LuminaSpeechLanguageChoice.malayOrIndonesian(text) ?? language
+        default:
+            return language
+        }
+    }
+
+    /// Which of the two a text is in, by the words that only one of them has: "ms" or "id", or nil when they don't tell.
+    public static func malayOrIndonesian(_ text: String) -> String? {
+        var malay = 0
+        var indonesian = 0
+        for word in text.lowercased().unicodeScalars.split(whereSeparator: { !("a" ... "z").contains($0) }) {
+            let word = String(word)
+            if LuminaSpeechLanguageChoice.malayWords.contains(word) {
+                malay += 1
+            } else if LuminaSpeechLanguageChoice.indonesianWords.contains(word) {
+                indonesian += 1
+            }
+        }
+        return malay > indonesian ? "ms" : (indonesian > malay ? "id" : nil)
     }
 
     /// Whether Chinese text is written the way Cantonese is spoken.

@@ -136,4 +136,28 @@ final class LuminaSpeechLanguageChoiceTests: XCTestCase {
             XCTAssertEqual(LuminaSpeechLanguageChoice.isOtherLanguage(probabilities: probabilities), isOther, "\(probabilities)")
         }
     }
+
+    func testMalayAndIndonesianAreToldApart() {
+        // The way the system sees it: it knows only one of them.
+        let system: (String) -> [String: Double] = { _ in ["id": 1.0] }
+        func language(_ text: String) -> String? {
+            return LuminaSpeechLanguageChoice.textLanguage(of: text, probabilities: system)
+        }
+        XCTAssertEqual(language("Jom pergi tengok wayang malam ni"), "ms")
+        XCTAssertEqual(language("Kenapa awak tak cakap awal-awal?"), "ms")
+        XCTAssertEqual(language("Ayo nonton film malam ini"), "id")
+        XCTAssertEqual(language("Kenapa kamu nggak bilang dari awal?"), "id")
+        XCTAssertEqual(language("Terima kasih banyak, sampai jumpa nanti"), "id")
+        XCTAssertNil(language("Jom tengok"))
+
+        // And where it is not sure which.
+        XCTAssertEqual(LuminaSpeechLanguageChoice.textLanguage(of: "KERANA hujan, kita batalkan", probabilities: { _ in ["id": 0.4, "ms": 0.4, "tl": 0.2] }), "ms")
+        XCTAssertNil(LuminaSpeechLanguageChoice.textLanguage(of: "KERANA hujan, kita batalkan", probabilities: { _ in ["id": 0.3, "ms": 0.3, "tl": 0.4] }))
+
+        XCTAssertEqual(LuminaSpeechLanguageChoice.malayOrIndonesian("kerana,karena,kerana"), "ms")
+        XCTAssertEqual(LuminaSpeechLanguageChoice.malayOrIndonesian("karena\nkerana\tkarena"), "id")
+        XCTAssertNil(LuminaSpeechLanguageChoice.malayOrIndonesian("kerana karena"))
+        XCTAssertNil(LuminaSpeechLanguageChoice.malayOrIndonesian("keranamu nakal jejak bisakah"))
+        XCTAssertNil(LuminaSpeechLanguageChoice.malayOrIndonesian(""))
+    }
 }
