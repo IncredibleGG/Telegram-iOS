@@ -67,6 +67,14 @@ final class LuminaSpeechLanguageChoiceTests: XCTestCase {
         }
     }
 
+    /// When a recognizer had nothing to write, none of its close languages is chosen after it.
+    func testWithoutWhatWasTried() {
+        let heard = ["ms": 0.5, "id": 0.2, "yue": 0.15, "zh": 0.05, "other": 0.01]
+        XCTAssertEqual(LuminaSpeechLanguageChoice.probabilities(heard, without: "id"), ["yue": 0.15, "zh": 0.05, "other": 0.01])
+        XCTAssertEqual(LuminaSpeechLanguageChoice.probabilities(heard, without: "yue"), ["ms": 0.5, "id": 0.2, "zh": 0.05, "other": 0.01])
+        XCTAssertEqual(LuminaSpeechLanguageChoice.probabilities(heard, without: "fr"), heard)
+    }
+
     /// A language without a name isn't chosen, however clearly it is heard. But it is known that there is one.
     func testALanguageWithoutAName() {
         let heard: [(probabilities: [String: Double], isOther: Bool)] = [

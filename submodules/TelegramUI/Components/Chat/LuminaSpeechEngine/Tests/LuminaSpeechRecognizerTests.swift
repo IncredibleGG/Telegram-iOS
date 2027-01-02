@@ -129,6 +129,21 @@ final class LuminaSpeechRecognizerTests: XCTestCase {
         XCTAssertEqual(progress.last, 1.0)
     }
 
+    /// For a second choice: the language that was tried is gone. After too little speech there is none.
+    func testWhatIsLeftForASecondChoice() throws {
+        let recognizer = LuminaSpeechRecognizer(store: self.store)
+        let clip = try TestFiles.clip("yue", of: "LuminaSpeechEngine")
+        let heard = try self.listen(clip, with: recognizer)
+        let others = try XCTUnwrap(heard.without("yue"))
+        XCTAssertEqual(others.speechSeconds, heard.speechSeconds)
+        XCTAssertEqual(others.probabilities, heard.probabilities.filter { $0.key != "yue" })
+        XCTAssertNotEqual(others, heard)
+        let short = try self.listen(Array(clip.prefix(14000)), with: recognizer)
+        XCTAssertTrue(short.isSpeech)
+        XCTAssertLessThan(short.speechSeconds, 1.0)
+        XCTAssertNil(short.without("yue"))
+    }
+
     /// Silence, a hum, noise, and a word's beginning: nothing to transcribe.
     func testNoSpeech() throws {
         let recognizer = LuminaSpeechRecognizer(store: self.store)

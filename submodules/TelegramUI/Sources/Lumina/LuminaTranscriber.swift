@@ -74,6 +74,8 @@ final class LuminaTranscriber {
         /// Known once the message was listened to. Then it can wait for a download, and only the text is left to do.
         var language: String?
         var pack: LuminaSpeechPack?
+        /// What was heard, for a second choice in case that pack finds nothing to write. Gone once it is made.
+        var heard: LuminaSpeechRecognizer.Heard?
         /// It started over because a model on the device was damaged: once.
         var isRestarted = false
         var isEnded = false
@@ -366,6 +368,7 @@ final class LuminaTranscriber {
                     self.fail(job, .noSpeech)
                     return
                 }
+                job.heard = heard
                 self.chooseLanguage(job, heard, ticket: ticket, completion: { [weak self, weak job] language in
                     guard let self, let job else {
                         return
@@ -449,10 +452,51 @@ final class LuminaTranscriber {
             }
             switch result {
             case let .success(words):
-                self.deliver(job, engine: .tinyasr, text: TinyASRWord.joinedText(words), words: words, language: job.language.map { LuminaSpeechManifest.languageCode(forHeard: $0) })
+                let text = TinyASRWord.joinedText(words)
+                if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.writeInNextLanguage(job, samples, ticket: ticket)
+                } else {
+                    self.deliver(job, engine: .tinyasr, text: text, words: words, language: job.language.map { LuminaSpeechManifest.languageCode(forHeard: $0) })
+                }
             case let .failure(failure):
-                self.recognizerFailed(job, failure)
+                if job.heard == nil {
+                    // It was the second choice: what counts is that the first one found nothing.
+                    self.fail(job, .noSpeech)
+                } else {
+                    self.recognizerFailed(job, failure)
+                }
             }
+        })
+    }
+
+    /// The pack found nothing to write. Nobody speaks, or it is the pack of the wrong language: the next one that is heard
+    /// gets a go too, once, if its pack is here. For a guess like that nobody is asked to download anything.
+    private func writeInNextLanguage(_ job: Job, _ samples: [Float], ticket: LuminaSpeechRecognizer.Ticket) {
+        guard let triedPack = job.pack, let heard = job.language.flatMap({ job.heard?.without($0) }) else {
+            self.fail(job, .noSpeech)
+            return
+        }
+        self.chooseLanguage(job, heard, ticket: ticket, completion: { [weak self, weak job] language in
+            guard let self, let job else {
+                return
+            }
+            guard let language, let pack = LuminaSpeechManifest.pack(forHeard: language, traditionalChinese: LuminaL10n.isTraditionalChinese), pack.model != triedPack.model else {
+                self.fail(job, .noSpeech)
+                return
+            }
+            LuminaSpeech.store.take([pack.model], completion: { [weak self, weak job] isHere in
+                guard let self, let job, !ticket.isCancelled else {
+                    return
+                }
+                guard isHere else {
+                    self.fail(job, .noSpeech)
+                    return
+                }
+                job.heard = nil
+                job.language = language
+                job.pack = pack
+                self.write(job, samples, pack: pack, ticket: ticket)
+            })
         })
     }
 

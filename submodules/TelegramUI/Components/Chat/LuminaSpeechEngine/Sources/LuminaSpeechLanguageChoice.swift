@@ -151,6 +151,13 @@ public enum LuminaSpeechLanguageChoice {
         return Choice(language: isCantonese ? "yue" : textLanguage, how: .text)
     }
 
+    /// For a second choice, when the recognizer of `language` had nothing to write: without that language, and without
+    /// those close to it, which the same recognizer writes.
+    public static func probabilities(_ probabilities: [String: Double], without language: String) -> [String: Double] {
+        let tried = Group(of: language).languages
+        return probabilities.filter { !tried.contains($0.key) }
+    }
+
     /// Whether that is why nothing was chosen: a language is heard, and it is none of those tinylid has a name for.
     /// Another engine may still understand it.
     public static func isOtherLanguage(probabilities: [String: Double]) -> Bool {

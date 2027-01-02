@@ -46,6 +46,15 @@ public final class LuminaSpeechRecognizer {
         public var isSpeech: Bool {
             return self.speechSeconds >= LuminaSpeechRecognizer.minimumSpeechSeconds && !self.probabilities.isEmpty
         }
+
+        /// For a second choice, when the pack of `language` found nothing to write: without that language and those close to
+        /// it. Nil after less than a second of speech: then it is no wonder, and no sign of another language.
+        public func without(_ language: String) -> Heard? {
+            guard self.speechSeconds >= 1.0 else {
+                return nil
+            }
+            return Heard(speechSeconds: self.speechSeconds, probabilities: LuminaSpeechLanguageChoice.probabilities(self.probabilities, without: language))
+        }
     }
 
     public enum Failure: Error, Equatable {
@@ -91,7 +100,7 @@ public final class LuminaSpeechRecognizer {
     }
 
     /// Writes what is said in `samples`, in the language of `pack`. Needs the pack's model and the VAD. No words: there
-    /// is no speech. `progress`: 0...1.
+    /// is no speech, or none in that language. `progress`: 0...1.
     public func write(_ samples: [Float], pack: LuminaSpeechPack, ticket: Ticket, progress: @escaping (Double) -> Void, completion: @escaping (Result<[TinyASRWord], Failure>) -> Void) {
         self.run(ticket, completion: completion) {
             let start = CFAbsoluteTimeGetCurrent()
