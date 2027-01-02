@@ -6,7 +6,7 @@ final class LuminaSpeechLanguageChoiceTests: XCTestCase {
     /// The vectors all three LuminaGram apps have to answer alike, in whatever order the languages come.
     func testTheSharedVectors() throws {
         let vectors = try XCTUnwrap(try TestFiles.json("lang-choice-vectors.json")["vectors"] as? [[String: Any]])
-        XCTAssertEqual(vectors.count, 403)
+        XCTAssertEqual(vectors.count, 407)
         for (index, vector) in vectors.enumerated() {
             let speechSeconds = try XCTUnwrap(vector["sec"] as? Double)
             let downloadedLanguages = Set(try XCTUnwrap(vector["downloaded"] as? [String]))

@@ -1,4 +1,4 @@
-{"rule": "SPEC-ADDENDUM A2b (second edition, 2027-01-02)", "count": 403, "vectors": [{"sec": 1.0, "probs": {"en": 0.0064, "zh": 0.9649}, "text": null, "ui": null, "downloaded": [], "expect": "zh", "how": "direct"},
+{"rule": "SPEC-ADDENDUM A2b (second edition, 2027-01-02)", "count": 407, "vectors": [{"sec": 1.0, "probs": {"en": 0.0064, "zh": 0.9649}, "text": null, "ui": null, "downloaded": [], "expect": "zh", "how": "direct"},
 {"sec": 1.0, "probs": {"en": 0.0064, "zh": 0.9649}, "text": "zh", "ui": null, "downloaded": [], "expect": "zh", "how": "direct"},
 {"sec": 1.0, "probs": {"en": 0.0064, "zh": 0.9649}, "text": "en", "ui": null, "downloaded": [], "expect": "zh", "how": "direct"},
 {"sec": 1.0, "probs": {"en": 0.0064, "zh": 0.9649}, "text": null, "ui": "zh", "downloaded": ["zh", "en"], "expect": "zh", "how": "direct"},
@@ -398,6 +398,10 @@
 {"sec": 8, "probs": {"pl": 0.3, "cs": 0.25, "sk": 0.08}, "text": null, "ui": null, "downloaded": [], "expect": null, "how": "unknown", "note": "Polish is not one of them, though it shares the pack"},
 {"sec": 8, "probs": {}, "text": "ru", "ui": "ru", "downloaded": ["ru"], "expect": "ru", "how": "text", "note": "nothing heard"},
 {"sec": 8, "probs": {}, "text": "zh", "ui": "zh", "downloaded": ["zh"], "expect": "zh", "how": "text", "note": "nothing heard"},
-{"sec": 8, "probs": {"vi": 0.66, "yue": 0.05, "zh": 0.007}, "text": "zh", "ui": "zh", "downloaded": ["zh", "yue"], "expect": "vi", "how": "weighed", "note": "nothing is likely enough: of Mandarin and Cantonese the one that is heard more"},
-{"sec": 8, "probs": {"vi": 0.66, "yue": 0.004, "zh": 0.007}, "text": "zh", "ui": "zh", "downloaded": ["zh", "yue"], "expect": "vi", "how": "weighed", "note": "nothing is likely enough: of Mandarin and Cantonese the one that is heard more"},
-{"sec": 8, "probs": {"vi": 0.66, "ms": 0.03, "id": 0.05}, "text": "ms", "ui": null, "downloaded": [], "expect": "vi", "how": "weighed", "note": "no such choice between Malay and Indonesian"}]}
+{"sec": 8, "probs": {"vi": 0.35, "yue": 0.05, "zh": 0.007}, "text": "zh", "ui": "zh", "downloaded": ["zh", "yue"], "expect": "yue", "how": "text", "note": "nothing is likely enough: of Mandarin and Cantonese the one that is heard more"},
+{"sec": 8, "probs": {"vi": 0.35, "yue": 0.004, "zh": 0.007}, "text": "zh", "ui": "zh", "downloaded": ["zh", "yue"], "expect": "zh", "how": "text", "note": "nothing is likely enough: of Mandarin and Cantonese the one that is heard more"},
+{"sec": 8, "probs": {"vi": 0.35, "ms": 0.03, "id": 0.05}, "text": "ms", "ui": null, "downloaded": [], "expect": "ms", "how": "text", "note": "no such choice between Malay and Indonesian"},
+{"sec": 8, "probs": {"vi": 0.35, "yue": 0.05, "zh": 0.05}, "text": "zh", "ui": "zh", "downloaded": [], "expect": "zh", "how": "text", "note": "nothing is likely enough, and both are heard the same: Mandarin"},
+{"sec": 8, "probs": {"yue": 0.7, "vi": 0.2}, "text": "zh", "ui": "zh", "downloaded": [], "expect": "yue", "how": "direct", "note": "who writes Chinese speaks for Cantonese, so 0.90 is not needed"},
+{"sec": 1, "probs": {"pl": 0.3, "vi": 0.44}, "text": null, "ui": null, "downloaded": ["pl"], "expect": "pl", "how": "weighed", "note": "a downloaded pack weighs 1.5: more than 1.47"},
+{"sec": 1, "probs": {"pl": 0.3, "vi": 0.46}, "text": null, "ui": null, "downloaded": ["pl"], "expect": "vi", "how": "weighed", "note": "a downloaded pack weighs 1.5: less than 1.53"}]}
