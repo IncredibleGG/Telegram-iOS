@@ -39,7 +39,8 @@ public enum LuminaSpeechLanguageChoice {
         /// The probability with the hints counted in.
         private(set) var score = 0.0
         private(set) var isHinted = false
-        /// Which one of them it is, if it is one of them: the likeliest with the hints counted in.
+        /// Which one of them it is, if it is one of them: the likeliest with the hints counted in, unless the sender writes in
+        /// one of them, see `language(among:heard:textLanguage:)`.
         var language: String
         private var languageScore = -1.0
 
@@ -58,6 +59,23 @@ public enum LuminaSpeechLanguageChoice {
                 self.languageScore = score
             }
         }
+    }
+
+    /// How much more what the sender writes counts than what is heard, to tell close languages apart.
+    private static let textWeightAmongClose = 64.0
+
+    /// Which of some close languages it is, if the sender writes in one of them. The ear can hardly tell them apart, but the
+    /// sender has. Not even people can tell Malay from Indonesian by a few words, so that is up to them. Anything else can
+    /// still be clear enough: many write Ukrainian and speak Russian, and with the wrong one of the two a recognizer writes
+    /// nonsense.
+    private static func language(among languages: [String], heard: [(key: String, value: Double)], textLanguage: String) -> String {
+        guard !languages.contains("id") else {
+            return textLanguage
+        }
+        let score: ((key: String, value: Double)) -> Double = { entry in
+            return entry.value * (entry.key == textLanguage ? LuminaSpeechLanguageChoice.textWeightAmongClose : 1.0)
+        }
+        return heard.filter({ languages.contains($0.key) }).max(by: { score($0) < score($1) })?.key ?? textLanguage
     }
 
     private static func isLanguage(_ label: String) -> Bool {
@@ -132,8 +150,7 @@ public enum LuminaSpeechLanguageChoice {
             groups[index].add(language, probability: probability, weight: weight)
         }
         if let textLanguage, let index = groups.firstIndex(where: { $0.languages.contains(textLanguage) }) {
-            // Close languages are told apart better by what the sender writes than by ear.
-            groups[index].language = textLanguage
+            groups[index].language = LuminaSpeechLanguageChoice.language(among: groups[index].languages, heard: heard, textLanguage: textLanguage)
         }
 
         if let likeliest = groups.max(by: { $0.probability < $1.probability }), likeliest.languages.count > 1, likeliest.probability >= required(likeliest) {
